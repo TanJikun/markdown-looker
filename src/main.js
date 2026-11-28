@@ -1657,18 +1657,18 @@ if (isTauri) {
     });
 
     invoke('get_initial_file').then(fileData => {
-        if (fileData && fileData.content) {
-            const path = fileData.path || null;
-            const name = path ? getFileName(path) : '未命名.md';
-            createTab(name, fileData.content, path);
+        // Rust 侧仅在真正打开了文件时才返回 Some，
+        // 因此不能以 content 判断（空文件 content 为 ''）
+        if (fileData && fileData.path) {
+            createTab(getFileName(fileData.path), fileData.content, fileData.path);
         } else {
-            createTab("未命名 1.md", "# Markdown Looker\n开始写作吧！");
+            createTab('未命名.md', '');
         }
     }).catch(() => {
-        createTab("未命名 1.md", "# Markdown Looker\n开始写作吧！");
+        createTab('未命名.md', '');
     });
 } else {
-    createTab("未命名 1.md", "# Markdown Looker\n开始写作吧！");
+    createTab('未命名.md', '');
 }
 
 initTheme();
