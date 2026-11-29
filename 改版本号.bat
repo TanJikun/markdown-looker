@@ -3,7 +3,7 @@ setlocal
 
 set "NEW_VERSION=%~1"
 
-if "%NEW_VERSION%"=="" set /p NEW_VERSION=请输入新的版本号，例如 1.2.0 : 
+if "%NEW_VERSION%"=="" set /p NEW_VERSION=请输入新的版本号，例如 1.2.0, 不能带 v : 
 
 if "%NEW_VERSION%"=="" (
     echo.

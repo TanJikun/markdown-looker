@@ -11,6 +11,7 @@ import mermaid from 'mermaid';
 
 import { scrollSync } from './core/scroll-sync.js';
 import { annotateSourceLines } from './core/source-lines.js';
+import { enhanceTables } from './core/table-edit.js';
 import { debounce } from './core/debounce.js';
 import { sanitizePreviewHtml } from './core/sanitize.js';
 import {
@@ -1036,6 +1037,7 @@ const updatePreview = async (markdown) => {
     });
 
     enhanceCodeBlocks(outputEl);
+    enhanceTables(outputEl, editor);
 
     applyShikiHighlighting(outputEl, seq).catch(err => {
         console.warn('[shiki] 高亮流程异常:', err);
@@ -1778,10 +1780,16 @@ ${bodyHtml}
 function cleanPreviewForExport() {
     const clone = outputEl.cloneNode(true);
 
-    // 复制按钮、Mermaid 全屏按钮
+    // 复制按钮、Mermaid 全屏按钮、表格行/列编辑按钮
     clone.querySelectorAll(
-        '.copy-code-btn, .mermaid-copy-btn, .mermaid-expand-btn'
+        '.copy-code-btn, .mermaid-copy-btn, .mermaid-expand-btn, .table-col-buttons, .table-row-buttons'
     ).forEach(el => el.remove());
+
+    // 表格编辑用的 wrapper（带预留按钮的 padding），还原为裸 table
+    clone.querySelectorAll('.table-wrapper').forEach(w => {
+        while (w.firstChild) w.parentNode.insertBefore(w.firstChild, w);
+        w.remove();
+    });
 
     // 滚动同步用的锚点
     clone.querySelectorAll('[data-source-line]')
