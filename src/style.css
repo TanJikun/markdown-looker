@@ -959,7 +959,13 @@ html.light .shiki span {
 
 .save-confirm-buttons {
     display: flex;
-    justify-content: flex-end;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.save-confirm-buttons-right {
+    display: flex;
     gap: 8px;
 }
 
