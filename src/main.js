@@ -1145,8 +1145,11 @@ function showSaveConfirmDialog(tabName) {
         dialog.innerHTML = `
             <div class="save-confirm-message"></div>
             <div class="save-confirm-buttons">
-                <button type="button" class="save-confirm-cancel">不保存</button>
-                <button type="button" class="save-confirm-save">保存</button>
+                <button type="button" class="save-confirm-cancel">取消</button>
+                <div class="save-confirm-buttons-right">
+                    <button type="button" class="save-confirm-discard">不保存</button>
+                    <button type="button" class="save-confirm-save">保存</button>
+                </div>
             </div>
         `;
         dialog.querySelector('.save-confirm-message').textContent =
@@ -1169,6 +1172,8 @@ function showSaveConfirmDialog(tabName) {
 
         dialog.querySelector('.save-confirm-save')
             .addEventListener('click', () => close('save'));
+        dialog.querySelector('.save-confirm-discard')
+            .addEventListener('click', () => close('discard'));
         dialog.querySelector('.save-confirm-cancel')
             .addEventListener('click', () => close('cancel'));
         document.addEventListener('keydown', onKey, true);
@@ -1189,6 +1194,8 @@ async function handleCloseTab(tabId) {
         if (action === 'save') {
             const ok = await saveTab(tabId, false);
             if (!ok) return;
+        } else if (action === 'cancel') {
+            return;
         }
     }
 
@@ -1687,6 +1694,8 @@ async function confirmCloseAllTabs() {
         if (action === 'save') {
             const ok = await saveTab(tab.id, false);
             if (!ok) return false;
+        } else if (action === 'cancel') {
+            return false;
         }
     }
     return true;
