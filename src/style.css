@@ -1033,3 +1033,107 @@ html.light .shiki span {
     font-size: 10px;
     line-height: 1;
 }
+
+/* =========================================================
+   11. 预览表格的行/列编辑按钮
+   ========================================================= */
+.table-wrapper {
+    /* 上/左预留按钮条空间，避免按钮与表格重叠 */
+    --table-btn-band: 26px;
+    --table-btn-gutter: 44px;
+    --table-btn-size: 18px;
+    position: relative;
+    width: fit-content;
+    padding: var(--table-btn-band) 0 0 var(--table-btn-gutter);
+    /* 抵掉左侧预留，让表格与正文左对齐 */
+    margin: 16px 0 16px calc(-1 * var(--table-btn-gutter));
+}
+
+/* 覆盖 #output table 的上下外边距，否则行/列按钮会与表格错位 */
+#output .table-wrapper table {
+    margin: 0;
+}
+
+/* 按钮绝对定位的参照物 */
+#output .table-wrapper th,
+#output .table-wrapper td {
+    position: relative;
+}
+
+.table-btn-group {
+    position: absolute;
+    display: flex;
+    gap: 2px;
+    z-index: 5;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s;
+}
+
+/* 鼠标进入表格区域（含预留的按钮条）才显示，移到按钮上仍属同一区域 */
+.table-wrapper:hover .table-btn-group,
+.table-wrapper:focus-within .table-btn-group {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+/* 列：+ 压在该列左侧表格线上（上移避开表格），× 在列中间上方 */
+.table-col-buttons {
+    top: calc(4px - var(--table-btn-band));
+}
+
+.table-col-buttons.table-btn-at-line {
+    left: calc(var(--table-btn-size) / -2);
+}
+
+.table-col-buttons.table-btn-at-center {
+    left: 50%;
+    margin-left: calc(var(--table-btn-size) / -2);
+}
+
+/* 行：+ 压在该行上方表格线处（左移避开表格），× 在行中间左侧 */
+.table-row-buttons {
+    /* 紧贴表格左侧，留 8px 间隙 */
+    left: calc(var(--table-btn-size) * -1 - 8px);
+}
+
+.table-row-buttons.table-btn-at-line {
+    top: calc(var(--table-btn-size) / -2);
+}
+
+.table-row-buttons.table-btn-at-center {
+    top: 50%;
+    margin-top: calc(var(--table-btn-size) / -2);
+}
+
+/* 末尾追加按钮：压在表格右/下边线（覆盖 at-line 位置） */
+.table-col-buttons.table-btn-tail {
+    left: 100%;
+    margin-left: calc(var(--table-btn-size) / -2);
+}
+
+.table-row-buttons.table-btn-tail {
+    top: 100%;
+    margin-top: calc(var(--table-btn-size) / -2);
+}
+
+.table-btn {
+    width: var(--table-btn-size);
+    height: var(--table-btn-size);
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    color: var(--muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: color 0.15s, background 0.15s;
+}
+
+.table-btn:hover {
+    background: rgba(110, 118, 129, 0.2);
+    color: var(--text);
+}
