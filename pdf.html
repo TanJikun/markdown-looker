@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="utf-8">
+    <title>导出 PDF</title>
+    <!-- style.css 提供 #output 预览内容样式（主题变量、代码块、表格等） -->
+    <link rel="stylesheet" href="/src/style.css">
+    <link rel="stylesheet" href="/src/pdf.css">
+</head>
+
+<body>
+    <div class="pdf-app">
+        <header class="pdf-titlebar" data-tauri-drag-region>
+            <span class="pdf-titlebar-title">导出 PDF</span>
+            <button type="button" class="pdf-titlebar-close" aria-label="关闭">×</button>
+        </header>
+
+        <main class="pdf-body">
+            <div class="pdf-field">
+                <label class="pdf-field-label" for="pdf-size">页面尺寸</label>
+                <select id="pdf-size" class="pdf-select">
+                    <option value="a3">A3 (297mm × 420mm)</option>
+                    <option value="a4" selected>A4 (210mm × 297mm)</option>
+                    <option value="a5">A5 (148mm × 210mm)</option>
+                    <option value="custom">自定义</option>
+                </select>
+            </div>
+
+            <div class="pdf-field" id="pdf-custom-size-field" hidden>
+                <label class="pdf-field-label">自定义尺寸 (mm)</label>
+                <div class="pdf-inline-inputs">
+                    <span class="pdf-inline-label">宽</span>
+                    <input id="pdf-custom-width" class="pdf-number-input" type="number" min="10" max="5000" step="1" placeholder="210">
+                    <span class="pdf-inline-label">高</span>
+                    <input id="pdf-custom-height" class="pdf-number-input" type="number" min="10" max="5000" step="1" placeholder="297">
+                </div>
+            </div>
+
+            <div class="pdf-field">
+                <label class="pdf-field-label">主题</label>
+                <div class="pdf-radio-row">
+                    <label class="pdf-checkbox-label">
+                        <input type="radio" name="pdf-theme" value="dark">
+                        <span>深色</span>
+                    </label>
+                    <label class="pdf-checkbox-label">
+                        <input type="radio" name="pdf-theme" value="light" checked>
+                        <span>浅色</span>
+                    </label>
+                </div>
+                <div class="pdf-hint">Mermaid 图与代码块高亮的配色在预览渲染时已固定，如需与所选主题完全一致，请先把软件切换到对应主题再导出。</div>
+            </div>
+
+            <div class="pdf-field">
+                <label class="pdf-field-label">方向</label>
+                <label class="pdf-checkbox-label">
+                    <input type="checkbox" id="pdf-landscape">
+                    <span>横向</span>
+                </label>
+            </div>
+
+            <div class="pdf-field">
+                <label class="pdf-field-label">页边距 (mm)</label>
+                <div class="pdf-margin-grid">
+                    <span class="pdf-inline-label">上</span>
+                    <input id="pdf-margin-top" class="pdf-number-input" type="number" min="0" max="200" step="1" value="20">
+                    <span class="pdf-inline-label">下</span>
+                    <input id="pdf-margin-bottom" class="pdf-number-input" type="number" min="0" max="200" step="1" value="20">
+                    <span class="pdf-inline-label">左</span>
+                    <input id="pdf-margin-left" class="pdf-number-input" type="number" min="0" max="200" step="1" value="20">
+                    <span class="pdf-inline-label">右</span>
+                    <input id="pdf-margin-right" class="pdf-number-input" type="number" min="0" max="200" step="1" value="20">
+                </div>
+            </div>
+
+            <div class="pdf-actions">
+                <button type="button" id="pdf-export-btn" class="pdf-export-btn">导出</button>
+            </div>
+
+            <div id="pdf-status" class="pdf-status" hidden></div>
+        </main>
+    </div>
+
+    <!-- 离屏渲染区：按页面尺寸排版预览内容，逐页截图 -->
+    <div id="pdf-capture-host" aria-hidden="true"></div>
+
+    <script type="module" src="/src/pdf.js"></script>
+</body>
+
+</html>
