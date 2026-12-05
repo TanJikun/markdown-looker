@@ -14,6 +14,7 @@ import { annotateSourceLines } from './core/source-lines.js';
 import { enhanceTables } from './core/table-edit.js';
 import { debounce } from './core/debounce.js';
 import { sanitizePreviewHtml } from './core/sanitize.js';
+import { log, setLogLevel } from './core/logger.js';
 import {
     initShiki,
     isShikiReady,
@@ -412,7 +413,7 @@ async function persistViewMode(mode) {
         cfg.view_mode = mode;
         await invoke('save_config', { config: cfg });
     } catch (e) {
-        console.error('保存视图模式失败:', e);
+        log.error('config', `保存视图模式失败: ${e}`);
     }
 }
 
@@ -524,8 +525,9 @@ async function handleImageFile(editor, file) {
         });
 
         replacePlaceholder(editor, placeholder, `![图片](${resultUrl})`);
+        log.info('image', `图片保存/上传成功: ${fileName} → ${resultUrl}`);
     } catch (err) {
-        console.error('图片处理失败:', err);
+        log.error('image', `图片处理失败: ${fileName} — ${err}`);
         replacePlaceholder(editor, placeholder, `![图片显示失败](上传失败: ${String(err)})`);
     }
 }
@@ -960,7 +962,7 @@ async function applyShikiHighlighting(root, seq) {
                 if (seq === previewSeq) applyShikiHighlighting(root, seq);
             })
             .catch(err => {
-                console.warn('[shiki] 初始化失败，代码块保持纯文本:', err);
+                log.warn('render', `Shiki 初始化失败，代码块保持纯文本: ${err}`);
             });
         return;
     }
@@ -1007,6 +1009,7 @@ let previewSeq = 0;
 
 const updatePreview = async (markdown) => {
     const seq = ++previewSeq;
+    const renderStart = performance.now();
 
     if (!markdown.trim()) {
         outputEl.innerHTML = '';
@@ -1040,7 +1043,7 @@ const updatePreview = async (markdown) => {
     enhanceTables(outputEl, editor);
 
     applyShikiHighlighting(outputEl, seq).catch(err => {
-        console.warn('[shiki] 高亮流程异常:', err);
+        log.warn('render', `Shiki 高亮流程异常: ${err}`);
     });
 
     scrollSync.rebuildAnchors();
@@ -1053,7 +1056,7 @@ const updatePreview = async (markdown) => {
             job.wrapper.classList.remove('mermaid-pending');
             job.wrapper.innerHTML = svg;
         } catch (err) {
-            console.error('Mermaid render error:', err);
+            log.error('render', `Mermaid 渲染失败: ${err.message}`);
             if (seq !== previewSeq) return;
             job.wrapper.classList.remove('mermaid-pending');
             job.wrapper.classList.add('mermaid-error');
@@ -1065,6 +1068,8 @@ const updatePreview = async (markdown) => {
 
     enhanceMermaidBlocks(outputEl);
     scrollSync.rebuildAnchors();
+
+    log.debug('render', `预览渲染完成: ${markdown.length} 字符，耗时 ${(performance.now() - renderStart).toFixed(1)}ms`);
 };
 
 const debouncedPreview = debounce((md) => updatePreview(md), 250);
@@ -1288,11 +1293,12 @@ async function openSettingsWindow() {
 
     try {
         const win = new WebviewWindow('settings', opts);
+        log.debug('app', '打开设置窗口');
         win.once('tauri://error', (e) => {
-            console.error('创建设置窗口失败:', e);
+            log.error('app', `创建设置窗口失败: ${JSON.stringify(e)}`);
         });
     } catch (e) {
-        console.error('创建设置窗口异常:', e);
+        log.error('app', `创建设置窗口异常: ${e}`);
     }
 }
 
@@ -1320,7 +1326,7 @@ async function persistTheme(theme) {
             cfg.theme = theme;
             await invoke('save_config', { config: cfg });
         } catch (e) {
-            console.error('保存主题配置失败:', e);
+            log.error('config', `保存主题配置失败: ${e}`);
         }
     }
 }
@@ -1401,10 +1407,11 @@ async function handleOpen() {
             const filePath = await invoke('open_dialog');
             if (filePath) {
                 const fileData = await invoke('read_file', { path: filePath });
+                log.info('file', `打开文件: ${filePath}`);
                 createTab(getFileName(filePath), fileData.content, filePath);
             }
         } catch (e) {
-            console.error('Open fail:', e);
+            log.error('file', `打开文件失败: ${e}`);
             alert('打开文件失败：' + e);
         }
     } else {
@@ -1454,6 +1461,7 @@ async function saveTab(tabId, saveAs = false) {
 
     try {
         await invoke('save_file', { path, content });
+        log.info('file', `保存文件: ${path}（${content.length} 字符）`);
         tab.path = path;
         tab.name = getFileName(path);
         tab.content = content;
@@ -1461,7 +1469,7 @@ async function saveTab(tabId, saveAs = false) {
         renderTabsUI();
         return true;
     } catch (e) {
-        console.error('Save fail:', e);
+        log.error('file', `保存文件失败: ${path} — ${e}`);
         alert('保存失败：' + e);
         return false;
     }
@@ -1529,7 +1537,7 @@ async function loadShortcuts() {
                 shortcutsMap = { ...DEFAULT_SHORTCUTS, ...cfg.shortcuts };
             }
         } catch (e) {
-            console.error('加载快捷键配置失败:', e);
+            log.warn('config', `加载快捷键配置失败: ${e}`);
         }
     }
     rebuildParsedShortcuts();
@@ -1618,13 +1626,27 @@ setupGlobalShortcuts();
 loadShortcuts();
 
 if (isTauri) {
+    log.lifecycle('app', '应用启动');
+    invoke('load_config')
+        .then(cfg => setLogLevel(cfg?.log_level))
+        .catch(e => log.warn('config', `启动读取配置失败: ${e}`));
+
     listen('new-file-opened', async (event) => {
         const path = event.payload;
         try {
             const fileData = await invoke('read_file', { path });
+            log.info('file', `打开文件: ${path}`);
             createTab(getFileName(path), fileData.content, path);
         } catch (e) {
-            console.error('Open from event fail:', e);
+            log.error('file', `打开文件失败: ${path} — ${e}`);
+        }
+    });
+
+    listen('settings:log-level-changed', (event) => {
+        const level = event.payload && event.payload.level;
+        if (level) {
+            setLogLevel(level);
+            log.info('config', `日志详细程度已切换为: ${level}`);
         }
     });
 
@@ -1669,8 +1691,10 @@ if (isTauri) {
         // Rust 侧仅在真正打开了文件时才返回 Some，
         // 因此不能以 content 判断（空文件 content 为 ''）
         if (fileData && fileData.path) {
+            log.info('file', `打开启动文件: ${fileData.path}`);
             createTab(getFileName(fileData.path), fileData.content, fileData.path);
         } else {
+            log.debug('file', '无启动文件，创建空白标签');
             createTab('未命名.md', '');
         }
     }).catch(() => {
@@ -1851,8 +1875,9 @@ async function exportCurrentTabAsHtml(theme) {
         });
         if (!path) return;
         await invoke('save_file', { path, content: html });
+        log.info('export', `导出 HTML（${theme}）: ${path}`);
     } catch (e) {
-        console.error('导出 HTML 失败:', e);
+        log.error('export', `导出 HTML 失败: ${e}`);
         alert('导出失败: ' + String(e));
     }
 }

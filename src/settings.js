@@ -20,6 +20,7 @@ const getCurrentWindow = tauri?.window?.getCurrentWindow;
 const PANELS = [
     { id: 'appearance', title: '外观', load: () => import('./settings/appearance.js') },
     { id: 'imagehost', title: '图床', load: () => import('./settings/imagehost.js') },
+    { id: 'files', title: '文件', load: () => import('./settings/files.js') },
     { id: 'shortcuts', title: '快捷键', load: () => import('./settings/shortcuts.js') },
 ];
 
@@ -29,6 +30,10 @@ const config = {
     settings_window_ratio: 0.8,
     view_mode: 'split',
     picnexus_path: '',
+    log_level: 'normal',
+    log_cleanup_mode: 'count',
+    log_max_count: 10,
+    log_max_size_mb: 50,
 };
 
 async function loadConfigFromBackend() {
