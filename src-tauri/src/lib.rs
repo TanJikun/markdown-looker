@@ -434,6 +434,34 @@ async fn save_html_dialog(
     Ok(file_path.map(file_path_to_string))
 }
 
+#[tauri::command]
+async fn save_pdf_dialog(
+    app: tauri::AppHandle,
+    default_name: Option<String>,
+) -> Result<Option<String>, String> {
+    let mut dialog = app
+        .dialog()
+        .file()
+        .add_filter("PDF", &["pdf"]);
+
+    if let Some(name) = default_name {
+        dialog = dialog.set_file_name(name);
+    }
+
+    let file_path = dialog.blocking_save_file();
+    Ok(file_path.map(file_path_to_string))
+}
+
+/// PDF 是二进制，前端以 base64 传回后写盘。
+#[tauri::command]
+fn save_file_base64(path: String, data: String) -> Result<(), String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .map_err(|e| format!("base64 解码失败: {}", e))?;
+    fs::write(&path, bytes).map_err(|e| e.to_string())
+}
+
 // ==================== 入口 ====================
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -489,6 +517,8 @@ pub fn run() {
             open_dialog,
             save_dialog,
             save_html_dialog,
+            save_pdf_dialog,
+            save_file_base64,
             load_config,
             save_config,
             append_log,

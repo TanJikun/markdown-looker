@@ -33,6 +33,10 @@
   - 深色 / 浅色按所选模式固化到 `<html class="light">`，不依赖系统主题。
   - 自动剔除仅供软件内交互的按钮（代码复制、Mermaid 全屏）和 `data-source-line` 锚点。
   - 本地图片（`asset:` 协议）尝试转为 data URL 内嵌，失败则保留原路径，不中断导出。
+- **导出为 PDF**：菜单栏「导出 → PDF」弹出独立设置窗口，把**当前标签页**的渲染结果按页导出为 PDF 文件。
+  - 可选页面尺寸（A3 / A4 / A5 / 自定义毫米值）、横向 / 纵向、四边页边距（毫米）、深色 / 浅色主题（深色导出整页同色，无白边）。
+  - Mermaid 图、Shiki 高亮、KaTeX 公式原样保留（截图式渲染，约 288dpi）；代价是 PDF 内文字不可选中，但外部链接（http/https/mailto）可点击。
+  - 图表与代码高亮的配色在预览渲染时确定，如需与所选主题完全一致，先切换软件主题再导出。
 - **轻量级代码高亮**：
   - 内置 9 种常用语言（Java、C、C++、Python、Rust、JavaScript、HTML、CSS、Markdown），打包进主程序，首屏零闪烁。
   - 其余语言通过 exe 同级 `langs/` 目录按需加载，按实际使用选择性放入语法文件，不占打包体积。
@@ -334,6 +338,7 @@ Shiki 高亮器内置了一张别名映射表，以下写法可直接识别为�
 
 - 感谢 [Nir-Bhay/markups](https://github.com/Nir-Bhay/markups) 项目提供的滚动同步解决方案。
 - 感谢 [Shiki](https://shiki.style/) 与 [textmate-grammars-themes](https://github.com/shikijs/textmate-grammars-themes) 提供的语法与主题资源。
+- PDF 导出基于 [jsPDF](https://github.com/parallax/jsPDF)（MIT）与 [modern-screenshot](https://github.com/qq15725/modern-screenshot)（MIT）：modern-screenshot 负责预览内容的逐页截图，jsPDF 负责按所选页面尺寸/边距组装 PDF 文件。
 
 ## License
 

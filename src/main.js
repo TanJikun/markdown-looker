@@ -1229,20 +1229,62 @@ function removeTab(tabId) {
     }
 }
 
-// --- 设置窗口 ---
-async function openSettingsWindow() {
-    if (!isTauri) return;
-
+// 子窗口（无装饰、不进任务栏、跟随主题由各自页面处理）的公共创建入口
+// w/h 为逻辑像素；居中位置也按逻辑像素计算（outerPosition/outerSize 返回物理像素，需除以缩放比）
+async function openChildWindow(label, url, title, w, h) {
     const WebviewWindow = window.__TAURI__.webviewWindow.WebviewWindow;
     const getCurrentWindow = window.__TAURI__.window.getCurrentWindow;
 
     try {
-        const existing = await WebviewWindow.getByLabel('settings');
+        const existing = await WebviewWindow.getByLabel(label);
         if (existing) {
             await existing.setFocus();
             return;
         }
     } catch (_) { /* noop */ }
+
+    const opts = {
+        url,
+        title,
+        width: w,
+        height: h,
+        resizable: false,
+        decorations: false,
+        minimizable: false,
+        maximizable: false,
+        skipTaskbar: true,
+        parent: 'main',
+    };
+    try {
+        const parent = getCurrentWindow();
+        const [parentOuterPos, parentOuterSize, sf] = await Promise.all([
+            parent.outerPosition(),
+            parent.outerSize(),
+            parent.scaleFactor(),
+        ]);
+        const centerX = (parentOuterPos.x + parentOuterSize.width / 2) / sf;
+        const centerY = (parentOuterPos.y + parentOuterSize.height / 2) / sf;
+        opts.x = Math.round(centerX - w / 2);
+        opts.y = Math.round(centerY - h / 2);
+    } catch (e) {
+        console.warn('计算窗口位置失败:', e);
+    }
+
+    try {
+        const win = new WebviewWindow(label, opts);
+        win.once('tauri://error', (e) => {
+            log.error('app', `创建 ${label} 窗口失败: ${JSON.stringify(e)}`);
+        });
+        return win;
+    } catch (e) {
+        log.error('app', `创建 ${label} 窗口异常: ${e}`);
+        return null;
+    }
+}
+
+// --- 设置窗口 ---
+async function openSettingsWindow() {
+    if (!isTauri) return;
 
     let ratio = 0.8;
     try {
@@ -1254,52 +1296,32 @@ async function openSettingsWindow() {
         console.warn('读取窗口比例失败:', e);
     }
 
-    const parent = getCurrentWindow();
-    let w = 800, h = 600, x = null, y = null;
+    let w = 800, h = 600;
     try {
-        const [parentInnerSize, parentOuterPos, parentOuterSize, sf] = await Promise.all([
+        const parent = window.__TAURI__.window.getCurrentWindow();
+        const [parentInnerSize, sf] = await Promise.all([
             parent.innerSize(),
-            parent.outerPosition(),
-            parent.outerSize(),
             parent.scaleFactor(),
         ]);
         w = Math.max(360, Math.round((parentInnerSize.width / sf) * ratio));
         h = Math.max(260, Math.round((parentInnerSize.height / sf) * ratio));
-
-        const centerX = parentOuterPos.x + parentOuterSize.width / 2;
-        const centerY = parentOuterPos.y + parentOuterSize.height / 2;
-        x = Math.round(centerX - (w * sf) / 2);
-        y = Math.round(centerY - (h * sf) / 2);
     } catch (e) {
         console.warn('计算窗口尺寸失败:', e);
     }
 
-    const opts = {
-        url: 'settings.html',
-        title: '设置',
-        width: w,
-        height: h,
-        resizable: false,
-        decorations: false,
-        minimizable: false,
-        maximizable: false,
-        skipTaskbar: true,
-        parent: 'main',
-    };
-    if (x !== null && y !== null) {
-        opts.x = x;
-        opts.y = y;
+    const win = await openChildWindow('settings', 'settings.html', '设置', w, h);
+    if (win) log.debug('app', '打开设置窗口');
+}
+
+// --- PDF 导出窗口 ---
+async function openPdfExportWindow() {
+    if (!isTauri) {
+        alert('导出功能需要在桌面版中使用');
+        return;
     }
 
-    try {
-        const win = new WebviewWindow('settings', opts);
-        log.debug('app', '打开设置窗口');
-        win.once('tauri://error', (e) => {
-            log.error('app', `创建设置窗口失败: ${JSON.stringify(e)}`);
-        });
-    } catch (e) {
-        log.error('app', `创建设置窗口异常: ${e}`);
-    }
+    await openChildWindow('pdf-export', 'pdf.html', '导出 PDF', 420, 580);
+    log.debug('app', '打开 PDF 导出窗口');
 }
 
 // --- 主题应用 / 持久化 ---
@@ -1936,6 +1958,10 @@ function cleanPreviewForExport() {
     clone.querySelectorAll('.mermaid-wrapper')
         .forEach(el => el.classList.remove('mermaid-pending'));
 
+    // 折叠块在导出文件里全部展开显示
+    clone.querySelectorAll('details')
+        .forEach(el => { el.open = true; });
+
     return clone;
 }
 
@@ -1994,6 +2020,33 @@ async function exportCurrentTabAsHtml(theme) {
         alert('导出失败: ' + String(e));
     }
 }
+
+// PDF 导出窗口索取当前预览内容：克隆 DOM、内嵌本地图片后回传
+if (isTauri) {
+    listen('pdf-export:request-content', async () => {
+        try {
+            const tab = tabs.find(t => t.id === activeTabId);
+            if (!tab) throw new Error('没有活动标签页');
+
+            const clone = cleanPreviewForExport();
+            await inlineAssetImages(clone);
+
+            const baseName = (tab.name || '未命名.md')
+                .replace(/\.(md|markdown|mdx|txt)$/i, '');
+            await window.__TAURI__.event.emit('pdf-export:content', {
+                bodyHtml: clone.innerHTML,
+                title: baseName,
+            });
+            log.debug('export', `已回传 PDF 导出内容: ${baseName}（${Math.round(clone.innerHTML.length / 1024)}KB）`);
+        } catch (e) {
+            log.error('export', `获取预览内容失败: ${e}`);
+            await window.__TAURI__.event.emit('pdf-export:content', { error: String(e) });
+        }
+    }).catch(err => console.error('注册 PDF 内容回传失败:', err));
+}
+
+document.getElementById('menu-export-pdf')
+    ?.addEventListener('click', openPdfExportWindow);
 
 document.getElementById('menu-export-html-dark')
     ?.addEventListener('click', () => exportCurrentTabAsHtml('dark'));

@@ -25,4 +25,5 @@ tauri = { version = "2.12.5", features = ["protocol-asset"] }
 tauri-plugin-log = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
+base64 = "0.22"
 pathdiff = "0.2"
