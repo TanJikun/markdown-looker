@@ -53,6 +53,18 @@ pub struct AppConfig {
     // 快捷键映射：动作 id → 规范化的 code 串（空串表示未绑定）
     #[serde(default)]
     pub shortcuts: HashMap<String, String>,
+
+    // 日志详细程度："concise" | "normal" | "verbose"
+    #[serde(default = "default_log_level")]
+    pub log_level: String,
+
+    // 日志清理："count" | "size" | "unlimited"
+    #[serde(default = "default_log_cleanup_mode")]
+    pub log_cleanup_mode: String,
+    #[serde(default = "default_log_max_count")]
+    pub log_max_count: u32,
+    #[serde(default = "default_log_max_size_mb")]
+    pub log_max_size_mb: u64,
 }
 
 fn default_theme() -> String { "system".to_string() }
@@ -62,6 +74,10 @@ fn default_insert_mode() -> String { "local".to_string() }
 fn default_local_save_mode() -> String { "same_dir".to_string() }
 fn default_local_sub_dir_mode() -> String { "shared".to_string() }
 fn default_cloud_provider() -> String { "picnexus".to_string() }
+fn default_log_level() -> String { "normal".to_string() }
+fn default_log_cleanup_mode() -> String { "count".to_string() }
+fn default_log_max_count() -> u32 { 10 }
+fn default_log_max_size_mb() -> u64 { 50 }
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -77,6 +93,10 @@ impl Default for AppConfig {
             picnexus_path: None,
             picnexus_bed: "".to_string(),
             shortcuts: HashMap::new(),
+            log_level: default_log_level(),
+            log_cleanup_mode: default_log_cleanup_mode(),
+            log_max_count: default_log_max_count(),
+            log_max_size_mb: default_log_max_size_mb(),
         }
     }
 }
@@ -96,6 +116,19 @@ fn writable_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 fn get_config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(writable_data_dir(app)?.join("config.json"))
+}
+
+fn read_app_config(app: &tauri::AppHandle) -> AppConfig {
+    let Ok(path) = get_config_path(app) else {
+        return AppConfig::default();
+    };
+    if !path.exists() {
+        return AppConfig::default();
+    }
+    fs::read_to_string(&path)
+        .ok()
+        .and_then(|content| serde_json::from_str(&content).ok())
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -201,8 +234,6 @@ fn pick_folder(app: tauri::AppHandle) -> Option<String> {
 }
 
 // ==================== 日志（logs/ 目录，与 exe 同目录） ====================
-const MAX_LOGS: usize = 10;
-
 struct LogState(Mutex<Option<PathBuf>>);
 
 fn log_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -225,24 +256,56 @@ fn create_new_log(dir: &PathBuf) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn cleanup_old_logs(dir: &PathBuf) {
-    let entries: Vec<PathBuf> = match fs::read_dir(dir) {
+// 纯函数：给定 .log 文件（按文件名升序，即创建顺序）与清理策略，返回应删除的路径。
+// count 模式：数量超过 max_count 时删最早的；size 模式：总大小超过 max_size_mb 时从最早开始删。
+fn select_logs_to_remove(
+    mut entries: Vec<(PathBuf, u64)>,
+    mode: &str,
+    max_count: u32,
+    max_size_mb: u64,
+) -> Vec<PathBuf> {
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    match mode {
+        "count" => {
+            let max = (max_count as usize).max(1);
+            if entries.len() <= max {
+                return Vec::new();
+            }
+            let to_remove = entries.len() - max;
+            entries.into_iter().take(to_remove).map(|(p, _)| p).collect()
+        }
+        "size" => {
+            let max_bytes = max_size_mb.max(1).saturating_mul(1024 * 1024);
+            let mut total: u64 = entries.iter().map(|(_, s)| *s).sum();
+            let mut removed = Vec::new();
+            for (path, size) in entries {
+                if total <= max_bytes {
+                    break;
+                }
+                total -= size;
+                removed.push(path);
+            }
+            removed
+        }
+        _ => Vec::new(), // "unlimited" 及未知值：不清理
+    }
+}
+
+fn cleanup_old_logs(dir: &PathBuf, cfg: &AppConfig) {
+    let entries: Vec<(PathBuf, u64)> = match fs::read_dir(dir) {
         Ok(rd) => rd
             .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.extension().map_or(false, |x| x == "log"))
+            .map(|e| {
+                let path = e.path();
+                let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                (path, size)
+            })
+            .filter(|(p, _)| p.extension().map_or(false, |x| x == "log"))
             .collect(),
         Err(_) => return,
     };
 
-    if entries.len() <= MAX_LOGS {
-        return;
-    }
-
-    let mut sorted = entries;
-    sorted.sort();
-    let to_remove = sorted.len() - MAX_LOGS;
-    for path in sorted.iter().take(to_remove) {
+    for path in select_logs_to_remove(entries, &cfg.log_cleanup_mode, cfg.log_max_count, cfg.log_max_size_mb) {
         let _ = fs::remove_file(path);
     }
 }
@@ -250,7 +313,7 @@ fn cleanup_old_logs(dir: &PathBuf) {
 fn init_log(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = log_dir(app)?;
     let log_path = create_new_log(&dir)?;
-    cleanup_old_logs(&dir);
+    cleanup_old_logs(&dir, &read_app_config(app));
     Ok(log_path)
 }
 
@@ -265,6 +328,27 @@ fn append_log(message: String, state: tauri::State<LogState>) -> Result<(), Stri
             .map_err(|e| format!("打开日志失败: {}", e))?;
         writeln!(file, "{}", message).map_err(|e| format!("写日志失败: {}", e))?;
     }
+    Ok(())
+}
+
+// 打开日志目录（资源管理器/Finder）
+#[tauri::command]
+fn open_log_dir(app: tauri::AppHandle) -> Result<(), String> {
+    let dir = log_dir(&app)?;
+    #[cfg(target_os = "windows")]
+    let res = Command::new("explorer").arg(&dir).spawn();
+    #[cfg(target_os = "macos")]
+    let res = Command::new("open").arg(&dir).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let res = Command::new("xdg-open").arg(&dir).spawn();
+    res.map(|_| ()).map_err(|e| format!("打开日志目录失败: {}", e))
+}
+
+// 立即按当前配置清理一次日志（设置修改后调用）
+#[tauri::command]
+fn cleanup_logs(app: tauri::AppHandle) -> Result<(), String> {
+    let dir = log_dir(&app)?;
+    cleanup_old_logs(&dir, &read_app_config(&app));
     Ok(())
 }
 
@@ -408,6 +492,8 @@ pub fn run() {
             load_config,
             save_config,
             append_log,
+            open_log_dir,
+            cleanup_logs,
             grammar::read_lang_grammar,
             detect_picnexus_path,
             validate_picnexus_path,
@@ -533,5 +619,75 @@ async fn save_or_upload_image(
         };
 
         Ok(relative_path)
+    }
+}
+
+// ==================== 日志清理决策自检 ====================
+#[cfg(test)]
+mod tests {
+    use super::select_logs_to_remove;
+    use std::path::PathBuf;
+
+    fn mk(name: &str, size: u64) -> (PathBuf, u64) {
+        (PathBuf::from(name), size)
+    }
+
+    // 文件名含毫秒时间戳，字典序即创建顺序
+    fn names(list: Vec<PathBuf>) -> Vec<String> {
+        list.iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn count_mode_keeps_latest() {
+        let logs = vec![
+            mk("app_1.log", 10),
+            mk("app_2.log", 10),
+            mk("app_3.log", 10),
+            mk("app_4.log", 10),
+        ];
+        let removed = select_logs_to_remove(logs.clone(), "count", 2, 0);
+        assert_eq!(names(removed), vec!["app_1.log", "app_2.log"]);
+
+        // 未超限不动
+        assert!(select_logs_to_remove(logs, "count", 4, 0).is_empty());
+    }
+
+    #[test]
+    fn count_mode_floor_is_one() {
+        let logs = vec![mk("app_1.log", 10), mk("app_2.log", 10)];
+        // max_count 传 0 时至少保留 1 个，删到只剩最新
+        let removed = select_logs_to_remove(logs, "count", 0, 0);
+        assert_eq!(names(removed), vec!["app_1.log"]);
+    }
+
+    #[test]
+    fn size_mode_removes_oldest_until_fit() {
+        let logs = vec![
+            mk("app_1.log", 3 * 1024 * 1024),
+            mk("app_2.log", 3 * 1024 * 1024),
+            mk("app_3.log", 1 * 1024 * 1024),
+        ];
+        // 上限 5MB：删最早的 app_1 后剩 4MB <= 5MB，停止
+        let removed = select_logs_to_remove(logs.clone(), "size", 0, 5);
+        assert_eq!(names(removed), vec!["app_1.log"]);
+
+        // 上限 2MB：删到只剩最新的 app_3（1MB）才满足
+        let removed = select_logs_to_remove(logs, "size", 0, 2);
+        assert_eq!(names(removed), vec!["app_1.log", "app_2.log"]);
+    }
+
+    #[test]
+    fn size_mode_within_limit_keeps_all() {
+        let logs = vec![mk("app_1.log", 1024), mk("app_2.log", 1024)];
+        assert!(select_logs_to_remove(logs, "size", 0, 50).is_empty());
+    }
+
+    #[test]
+    fn unlimited_and_unknown_never_remove() {
+        let logs = vec![mk("app_1.log", 999), mk("app_2.log", 999)];
+        assert!(select_logs_to_remove(logs.clone(), "unlimited", 1, 1).is_empty());
+        assert!(select_logs_to_remove(logs, "garbage", 1, 1).is_empty());
     }
 }
