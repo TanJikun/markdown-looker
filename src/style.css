@@ -19,6 +19,7 @@ html {
     --table-even-bg: #151B23;
 
     --code-bg: #151B23;
+    --search-flash-bg: rgba(88, 166, 255, 0.35);
 }
 
 html.light {
@@ -39,6 +40,7 @@ html.light {
     --table-even-bg: transparent;
 
     --code-bg: #f6f8fa;
+    --search-flash-bg: rgba(9, 105, 218, 0.25);
 }
 
 * {
@@ -293,6 +295,26 @@ body {
     font-size: 16px;
     line-height: 1.6;
     word-wrap: break-word;
+}
+
+/* 搜索定位：当前匹配项对应的内容块闪烁提示 */
+@keyframes search-flash-fade {
+    0% {
+        background-color: var(--search-flash-bg);
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+    }
+    35% {
+        background-color: var(--search-flash-bg);
+    }
+    100% {
+        background-color: transparent;
+        outline: 2px solid transparent;
+    }
+}
+
+.search-flash {
+    animation: search-flash-fade 1.3s ease-out forwards;
 }
 
 #output a {

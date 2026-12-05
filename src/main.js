@@ -1486,6 +1486,118 @@ document.getElementById('menu-save-as').onclick = () => handleSave(true);
 document.getElementById('menu-settings').onclick = () => openSettingsWindow();
 
 // =========================================================
+// 搜索（复用 Monaco 查找组件，编辑栏/预览栏统一入口）
+// =========================================================
+
+// Monaco 查找组件的英文提示 → 中文（前缀替换，保留后面的快捷键后缀，如 "(Enter)"）
+const FIND_WIDGET_I18N = [
+    [/^Find \/ Replace/, '查找 / 替换'],
+    [/^Find in Selection/, '在选定范围内查找'],
+    [/^Previous Match/, '上一个匹配项'],
+    [/^Next Match/, '下一个匹配项'],
+    [/^Match Whole Word/, '全字匹配'],
+    [/^Match Case/, '区分大小写'],
+    [/^Use Regular Expression/, '使用正则表达式'],
+    [/^Preserve Case/, '保留大小写'],
+    [/^Toggle Replace/, '切换为替换模式'],
+    [/^Replace All/, '全部替换'],
+    [/^Replace/, '替换'],
+    [/^Find$/, '查找'],
+    [/^Only the first (\d+) results are highlighted[^.]*\.?/,
+        '仅高亮前 $1 个结果，但所有查找操作仍作用于全文。'],
+];
+
+function translateFindText(value) {
+    if (!value) return null;
+    for (const [re, cn] of FIND_WIDGET_I18N) {
+        if (re.test(value)) return value.replace(re, cn);
+    }
+    return null;
+}
+
+function setAttrIfChanged(el, name, value) {
+    if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+
+function localizeFindWidget(widget) {
+    for (const el of widget.querySelectorAll('[title], [aria-label], [placeholder]')) {
+        for (const name of ['title', 'aria-label', 'placeholder']) {
+            const cn = translateFindText(el.getAttribute(name));
+            if (cn) setAttrIfChanged(el, name, cn);
+        }
+    }
+}
+
+let findI18nObserver = null;
+function ensureFindWidgetI18n() {
+    if (findI18nObserver) return;
+    const dom = editor.getDomNode();
+    if (!dom) return;
+    findI18nObserver = new MutationObserver(() => {
+        const widget = dom.querySelector('.find-widget');
+        if (widget) localizeFindWidget(widget);
+    });
+    findI18nObserver.observe(dom, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['title', 'aria-label', 'placeholder'],
+        characterData: true,
+    });
+}
+
+// 当前匹配项移动时，让预览栏滚动到对应内容块并闪烁提示
+let previewFlashTimer = 0;
+let lastFlashTarget = null;
+
+function flashPreviewBlockAtLine(line) {
+    const blocks = outputEl.querySelectorAll('[data-source-line]');
+    let target = null;
+    for (const el of blocks) {
+        if (parseInt(el.getAttribute('data-source-line'), 10) <= line) target = el;
+        else break;
+    }
+    if (!target) return;
+
+    const previewRect = previewWrap.getBoundingClientRect();
+    const blockRect = target.getBoundingClientRect();
+    if (blockRect.top < previewRect.top || blockRect.bottom > previewRect.bottom) {
+        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    if (lastFlashTarget && lastFlashTarget !== target) {
+        lastFlashTarget.classList.remove('search-flash');
+    }
+    lastFlashTarget = target;
+    target.classList.remove('search-flash');
+    void target.offsetWidth; // 强制重排以重启动画
+    target.classList.add('search-flash');
+    clearTimeout(previewFlashTimer);
+    previewFlashTimer = setTimeout(() => target.classList.remove('search-flash'), 1300);
+}
+
+function isFindWidgetOpen() {
+    const dom = editor.getDomNode();
+    return !!(dom && dom.querySelector('.find-widget.visible'));
+}
+
+function openSearch() {
+    // 纯预览模式下编辑器不可见，切回双栏以便查找组件可用
+    if (currentViewMode === 'preview') setViewMode('split');
+    editor.trigger('api', 'actions.find');
+    ensureFindWidgetI18n();
+    requestAnimationFrame(() => {
+        const widget = editor.getDomNode()?.querySelector('.find-widget');
+        if (widget) localizeFindWidget(widget);
+    });
+}
+
+// 查找组件打开期间，匹配项变化 → 预览栏联动
+editor.onDidChangeCursorSelection((e) => {
+    if (!isFindWidgetOpen()) return;
+    flashPreviewBlockAtLine(e.selection.startLineNumber);
+});
+
+// =========================================================
 // 快捷键子系统
 // =========================================================
 
@@ -1550,6 +1662,7 @@ function executeShortcutAction(actionId) {
         case 'save': handleSave(false); return;
         case 'saveAs': handleSave(true); return;
         case 'openSettings': openSettingsWindow(); return;
+        case 'search': openSearch(); return;
         default:
             if (toolbarCtl) toolbarCtl.dispatchAction(actionId);
     }

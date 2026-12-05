@@ -36,6 +36,9 @@ export const ACTIONS = [
     { id: 'saveAs', label: '另存为', group: '文件', default: 'ControlLeft+ShiftLeft+KeyS' },
     { id: 'openSettings', label: '打开设置', group: '文件', default: 'ControlLeft+AltLeft+Comma' },
 
+    // 编辑
+    { id: 'search', label: '搜索', group: '编辑', default: 'ControlLeft+KeyF' },
+
     // 行内格式
     { id: 'bold', label: '加粗', group: '格式', default: '' },
     { id: 'italic', label: '斜体', group: '格式', default: '' },
