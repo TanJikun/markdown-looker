@@ -1184,6 +1184,29 @@ function renderTabsUI() {
 }
 tabsContainer.addEventListener('dragover', (e) => e.preventDefault());
 tabsContainer.addEventListener('drop', (e) => e.preventDefault());
+// 悬停标签栏时 Shift+滚轮 平滑横向滚动标签页（rAF 插值，连续滚动目标累加）
+let tabScrollTarget = 0;
+let tabScrollRaf = null;
+tabsContainer.addEventListener('wheel', (e) => {
+    if (!e.shiftKey) return;
+    e.preventDefault();
+    if (tabScrollRaf === null) tabScrollTarget = tabsContainer.scrollLeft;
+    tabScrollTarget += e.deltaY;
+    if (tabScrollRaf !== null) return;
+    const animate = () => {
+        const max = tabsContainer.scrollWidth - tabsContainer.clientWidth;
+        tabScrollTarget = Math.max(0, Math.min(tabScrollTarget, max));
+        const diff = tabScrollTarget - tabsContainer.scrollLeft;
+        if (Math.abs(diff) < 1) {
+            tabsContainer.scrollLeft = tabScrollTarget;
+            tabScrollRaf = null;
+            return;
+        }
+        tabsContainer.scrollLeft += diff * 0.2;
+        tabScrollRaf = requestAnimationFrame(animate);
+    };
+    tabScrollRaf = requestAnimationFrame(animate);
+}, { passive: false });
 // dragDropEnabled 已关闭（为让标签页 HTML5 拖拽生效），全局兜底阻止系统文件拖入时 WebView2 导航到该文件
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => e.preventDefault());
