@@ -174,6 +174,16 @@ body {
     height: 4px;
 }
 
+#tabs-container::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+#tabs-container::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb);
+    border-radius: 2px;
+    border: none;
+}
+
 .tab {
     display: flex;
     align-items: center;
