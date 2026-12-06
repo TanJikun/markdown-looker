@@ -16,6 +16,7 @@ import {
 } from './word-export.js';
 
 import { scrollSync } from './core/scroll-sync.js';
+import { initContextMenu } from './core/context-menu.js';
 import { annotateSourceLines } from './core/source-lines.js';
 import { enhanceTables } from './core/table-edit.js';
 import { debounce } from './core/debounce.js';
@@ -342,6 +343,7 @@ const editor = monaco.editor.create(document.getElementById('editor-container'),
     language: 'markdown',
     theme: initialResolvedTheme === 'dark' ? 'markdown-looker-dark' : 'markdown-looker-light',
     minimap: { enabled: false },
+    contextmenu: false, // 右键由自定义中文菜单接管（initContextMenu）
     scrollBeyondLastLine: false,
     automaticLayout: true,
     scrollbar: {
@@ -374,6 +376,9 @@ const editor = monaco.editor.create(document.getElementById('editor-container'),
 });
 
 const outputEl = document.getElementById('output');
+initContextMenu({
+    getMonacoEditor: (target) => (target.closest?.('.monaco-editor') ? editor : null),
+});
 const previewWrap = document.getElementById('preview');
 const tabsContainer = document.getElementById('tabs-container');
 const fallbackInput = document.getElementById('fallbackInput');
