@@ -37,6 +37,11 @@
   - 可选页面尺寸（A3 / A4 / A5 / 自定义毫米值）、横向 / 纵向、四边页边距（毫米）、深色 / 浅色主题（深色导出整页同色，无白边）。
   - Mermaid 图、Shiki 高亮、KaTeX 公式原样保留（截图式渲染，约 288dpi）；代价是 PDF 内文字不可选中，但外部链接（http/https/mailto）可点击。
   - 图表与代码高亮的配色在预览渲染时确定，如需与所选主题完全一致，先切换软件主题再导出。
+- **导出为 Word**：菜单栏「导出 → Word」**一键**把当前标签页导出为 `.docx` 文件，无任何设置弹窗，固定浅色主题（纸张大小、页边距等在 Word 里随时可改，无需导出前选择）。
+  - 打包逻辑内联改写自 [html-docx-js-typescript](https://github.com/caiyexiang/html-docx-js-typescript)（MIT）的 altChunk 方案：Word 打开时自行渲染内嵌内容，**正文可编辑**，标题、表格、列表、图片、链接均保留。
+  - 导出前自动完成：浅色主题下计算样式固化为内联样式、Mermaid SVG 与 KaTeX 公式固化为高清 PNG 内嵌、本地与远程图片尽量内嵌、剔除软件内交互按钮与锚点。
+  - MHT 部件严格按 MIME 规范 76 列换行（修复原库大图在 Word 中显示为红叉的问题）。
+  - 已知局限：公式与流程图在 Word 中以图片呈现（清晰但不可当作公式/图形编辑）；建议使用 Microsoft Word 打开，WPS 等办公套件对 altChunk 文档的兼容性有限。追求打印级保真请用 PDF 导出。
 - **轻量级代码高亮**：
   - 内置 9 种常用语言（Java、C、C++、Python、Rust、JavaScript、HTML、CSS、Markdown），打包进主程序，首屏零闪烁。
   - 其余语言通过 exe 同级 `langs/` 目录按需加载，按实际使用选择性放入语法文件，不占打包体积。
@@ -92,6 +97,7 @@ markdown-looker/
 │   │   └── shortcuts.js          # 快捷键
 │   ├── toolbar.js                # Markdown 工具栏逻辑
 │   ├── toolbar-icons.js          # 工具栏图标
+│   ├── word-export.js            # Word 导出核心（浅色样式固化 / Mermaid 转 PNG / docx 打包）
 │   ├── settings.js               # 设置窗口入口：导航 + 面板挂载
 │   ├── main.js                   # 应用入口，串联 Monaco 与 Markdown 渲染
 │   └── style.css                 # 全局 UI 与 Markdown 渲染样式
@@ -339,6 +345,7 @@ Shiki 高亮器内置了一张别名映射表，以下写法可直接识别为�
 - 感谢 [Nir-Bhay/markups](https://github.com/Nir-Bhay/markups) 项目提供的滚动同步解决方案。
 - 感谢 [Shiki](https://shiki.style/) 与 [textmate-grammars-themes](https://github.com/shikijs/textmate-grammars-themes) 提供的语法与主题资源。
 - PDF 导出基于 [jsPDF](https://github.com/parallax/jsPDF)（MIT）与 [modern-screenshot](https://github.com/qq15725/modern-screenshot)（MIT）：modern-screenshot 负责预览内容的逐页截图，jsPDF 负责按所选页面尺寸/边距组装 PDF 文件。
+- Word 导出基于 [html-docx-js-typescript](https://github.com/caiyexiang/html-docx-js-typescript)（MIT，html-docx-js 的 TypeScript 重写版，打包逻辑已内联改写进 `src/word-export.js`）与 modern-screenshot（MIT）：modern-screenshot 负责 Mermaid 与公式的 PNG 截图，打包层负责把 HTML 按 MIME 规范组装为 altChunk `.docx`。
 
 ## License
 
