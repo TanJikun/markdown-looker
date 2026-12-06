@@ -493,7 +493,12 @@ pub fn run() {
                 }
             }
             if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                // 此时本进程不是前台进程，Windows 会拒绝 SetForegroundWindow；
+                // 先短暂置顶再取消，绕过前台锁定把窗口强制提到最上面
+                let _ = window.set_always_on_top(true);
                 let _ = window.set_focus();
+                let _ = window.set_always_on_top(false);
             }
         }))
         .setup(|app| {
