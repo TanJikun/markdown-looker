@@ -1,9 +1,9 @@
-import msvcrt
 import os
 import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 
 TYPES = [
     ("feat",     "新功能"),
@@ -31,100 +31,63 @@ class Cancelled(Exception):
 
 
 def setup():
+    if os.name == "nt":
+        # 双击运行时控制台默认 GBK，切到 UTF-8 避免中文乱码
+        os.system("chcp 65001 >nul")
+        os.system("")  # 激活 ANSI 转义序列
     for s in (sys.stdout, sys.stderr):
         if hasattr(s, "reconfigure"):
             try:
                 s.reconfigure(encoding="utf-8")
             except Exception:
                 pass
-    if os.name == "nt":
-        os.system("")  # 激活 ANSI 转义序列
 
 
-def read_key():
-    ch = msvcrt.getch()
-    if ch in (b"\xe0", b"\x00"):
-        ch2 = msvcrt.getch()
-        return {"H": "up", "P": "down", "K": "left", "M": "right"}.get(
-            ch2.decode("latin-1", "ignore"), "other"
-        ), None
-    if ch == b"\r":
-        return "enter", None
-    if ch == b"\x1b":
-        return "esc", None
-    if ch == b"\x03":
-        return "ctrl_c", None
-    if b"1" <= ch <= b"9":
-        return "num", int(ch)
-    return "char", ch
-
-
-def build_menu(selected):
-    lines = []
-    for i, (t, desc) in enumerate(TYPES):
-        num = f"{i + 1:>2}." if i < 9 else "   "
-        if i == selected:
-            lines.append(f"\x1b[7m > {num} {t:<9s} {desc}\x1b[0m")
-        else:
-            lines.append(f"   {num} {t:<9s} {desc}")
-    return "\n".join(lines) + "\n"
+def check_network():
+    sys.stdout.write("\x1b[36m正在检查网络连接...\x1b[0m\n")
+    sys.stdout.flush()
+    try:
+        with urllib.request.urlopen("https://api.github.com", timeout=8):
+            pass
+    except Exception:
+        raise RuntimeError(
+            "网络连接失败，无法访问 GitHub，请检查网络后重试"
+        )
+    sys.stdout.write("\x1b[32m网络连接正常\x1b[0m\n")
 
 
 def select_type():
-    sys.stdout.write("\x1b[2J\x1b[H")
-    sys.stdout.write("\x1b[1m=== Markdown Looker 提交工具 ===\x1b[0m\n")
-    sys.stdout.write(
-        "↑/↓ 选择类型，数字键 1-9 直选（主键盘/小键盘均可），Enter 确认，Esc 取消\n\n"
-    )
-    sys.stdout.write(build_menu(0))
+    sys.stdout.write(f"\x1b[1m请选择提交类型（输入序号 1-{len(TYPES)}）\x1b[0m\n")
+    for i, (t, desc) in enumerate(TYPES):
+        sys.stdout.write(f"  {i + 1:>2}. {t:<9s} {desc}\n")
     sys.stdout.flush()
-
-    total = len(TYPES)
-    selected = 0
     while True:
-        k, v = read_key()
-        if k == "up":
-            selected = (selected - 1) % total
-        elif k == "down":
-            selected = (selected + 1) % total
-        elif k == "num" and 1 <= v <= min(9, total):
-            selected = v - 1
-            sys.stdout.write(f"\x1b[{total}A\x1b[J")
-            sys.stdout.write(build_menu(selected))
-            sys.stdout.flush()
-            return TYPES[selected]
-        elif k == "enter":
-            return TYPES[selected]
-        elif k in ("esc", "ctrl_c"):
+        try:
+            raw = input("序号: ").strip()
+        except (EOFError, KeyboardInterrupt):
             raise Cancelled()
-        else:
-            continue
-        sys.stdout.write(f"\x1b[{total}A\x1b[J")
-        sys.stdout.write(build_menu(selected))
+        if raw.isdigit() and 1 <= int(raw) <= len(TYPES):
+            return TYPES[int(raw) - 1]
+        sys.stdout.write(
+            f"\x1b[31m无效输入「{raw}」，请输入 1-{len(TYPES)} 的序号\x1b[0m\n"
+        )
         sys.stdout.flush()
-
-
-def flush_kb():
-    while msvcrt.kbhit():
-        msvcrt.getch()
 
 
 def confirm(prompt, default=True):
     sys.stdout.write(prompt + (" [Y/n] " if default else " [y/N] "))
     sys.stdout.flush()
-    while True:
-        ch = msvcrt.getch()
-        if ch in (b"\r", b"\n"):
-            sys.stdout.write("Y\n" if default else "N\n")
-            return default
-        if ch in (b"y", b"Y"):
-            sys.stdout.write("y\n")
-            return True
-        if ch in (b"n", b"N"):
-            sys.stdout.write("n\n")
-            return False
-        if ch == b"\x03":
-            raise Cancelled()
+    try:
+        raw = input().strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        raise Cancelled()
+    if not raw:
+        return default
+    if raw in ("y", "yes"):
+        return True
+    if raw in ("n", "no"):
+        return False
+    return default
 
 
 def run(cmd):
@@ -183,15 +146,37 @@ def has_changes():
     return bool(r.stdout.strip())
 
 
+def input_multiline(prompt):
+    """读取多行输入，空行结束；首行直接回车返回 None（用默认值）。"""
+    sys.stdout.write(prompt + "\n")
+    sys.stdout.flush()
+    try:
+        first = input()
+    except (EOFError, KeyboardInterrupt):
+        raise Cancelled()
+    if not first.strip():
+        return None
+    lines = [first]
+    while True:
+        try:
+            line = input()
+        except (EOFError, KeyboardInterrupt):
+            raise Cancelled()
+        if not line.strip():
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def run_flow():
     if shutil.which("git") is None:
         raise RuntimeError("未找到 git 命令，请确认已安装并加入 PATH")
+    check_network()
     check_gh()
 
     type_str, type_desc = select_type()
     sys.stdout.write(f"\n\x1b[32m已选择类型：\x1b[0m {type_str}  ({type_desc})\n")
 
-    flush_kb()
     sys.stdout.write("\n请输入提交描述（如 add dark mode）：")
     sys.stdout.flush()
     try:
@@ -204,7 +189,18 @@ def run_flow():
     msg = f"{type_str}: {desc}"
     sys.stdout.write(f"\n完整提交信息：\x1b[1m{msg}\x1b[0m\n")
 
-    flush_kb()
+    body = input_multiline(
+        "\n请输入 PR 正文（可多行，空行结束；直接回车使用默认正文）："
+    )
+    if body is None:
+        pr_body = (
+            f"自动提交：{msg}\n\n"
+            "本 PR 由上传脚本自动创建并 squash 合并，用于生成 GitHub 发行说明。"
+        )
+    else:
+        pr_body = body
+    sys.stdout.write(f"\nPR 正文：\n{pr_body}\n")
+
     if not confirm("确认执行「拉取 main → 新建分支 → 提交 → 推送 → 创建并合并 PR」？"):
         raise Cancelled()
 
@@ -248,10 +244,6 @@ def run_flow():
         raise RuntimeError("推送临时分支失败")
 
     sys.stdout.write("\n\x1b[36m[5/6] 创建 Pull Request...\x1b[0m\n")
-    pr_body = (
-        f"自动提交：{msg}\n\n"
-        "本 PR 由上传脚本自动创建并 squash 合并，用于生成 GitHub 发行说明。"
-    )
     if run(["gh", "pr", "create",
             "--base", BRANCH,
             "--head", branch_name,
@@ -274,7 +266,6 @@ def run_flow():
         sys.stdout.write("\x1b[33m警告：合并后拉取 main 失败，请手动执行 git pull\x1b[0m\n")
 
     # ---- 可选：本地打标签并推送（供网页端创建 Release 时选择）----
-    flush_kb()
     sys.stdout.write("\n请输入本次发布的版本标签（直接回车跳过，例如 v1.2.0）：")
     sys.stdout.flush()
     try:
@@ -312,7 +303,6 @@ def main():
     finally:
         sys.stdout.write("\n")
         sys.stdout.flush()
-        flush_kb()
         try:
             input("按 Enter 键关闭窗口...")
         except (EOFError, KeyboardInterrupt):
