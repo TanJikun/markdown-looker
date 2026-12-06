@@ -1130,6 +1130,8 @@ function renderTabsUI() {
         const el = document.createElement('div');
         el.className = `tab ${tab.id === activeTabId ? 'active' : ''}`;
         el.title = tab.path || tab.name;
+        el.dataset.tabId = tab.id;
+        el.draggable = true;
 
         const label = document.createElement('span');
         label.className = 'tab-label';
@@ -1149,9 +1151,42 @@ function renderTabsUI() {
         el.appendChild(closeBtn);
 
         el.onclick = () => switchTab(tab.id);
+
+        // 拖动排序：拖动过程中只移动 DOM 占位，落下后按 DOM 顺序同步 tabs 数组
+        el.addEventListener('dragstart', (e) => {
+            e.dataTransfer.setData('text/plain', tab.id);
+            e.dataTransfer.effectAllowed = 'move';
+            el.classList.add('dragging');
+        });
+        el.addEventListener('dragend', () => {
+            el.classList.remove('dragging');
+            const order = [...tabsContainer.querySelectorAll('.tab')]
+                .map(node => node.dataset.tabId)
+                .filter(id => tabs.some(t => t.id === id));
+            tabs.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+            renderTabsUI();
+        });
+        el.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            const dragging = tabsContainer.querySelector('.tab.dragging');
+            if (!dragging || dragging === el) return;
+            const rect = el.getBoundingClientRect();
+            const before = (e.clientX - rect.left) < rect.width / 2;
+            if (before && dragging.previousElementSibling !== el) {
+                tabsContainer.insertBefore(dragging, el);
+            } else if (!before && dragging.nextElementSibling !== el) {
+                tabsContainer.insertBefore(dragging, el.nextElementSibling);
+            }
+        });
         tabsContainer.appendChild(el);
     });
 }
+tabsContainer.addEventListener('dragover', (e) => e.preventDefault());
+tabsContainer.addEventListener('drop', (e) => e.preventDefault());
+// dragDropEnabled 已关闭（为让标签页 HTML5 拖拽生效），全局兜底阻止系统文件拖入时 WebView2 导航到该文件
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
 
 function showSaveConfirmDialog(tabName) {
     return new Promise((resolve) => {
