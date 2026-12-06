@@ -1966,6 +1966,48 @@ function cleanPreviewForExport() {
 }
 
 /**
+ * 导出主题与当前预览主题不一致时，用导出主题重渲染 Mermaid SVG
+ * （颜色在渲染时固化，CSS 切不动）。代码取自 wrapper 的 dataset.code。
+ * 只改传入的克隆 DOM，不动实时预览；渲染完恢复 mermaid 全局主题。
+ */
+async function rerenderMermaidForTheme(root, targetTheme) {
+    const wrappers = [...root.querySelectorAll('.mermaid-wrapper')];
+    if (!wrappers.length) return;
+
+    const current = resolveTheme(currentTheme);
+    const target = targetTheme === 'dark' ? 'dark' : 'light';
+    if (current === target) return;
+
+    mermaid.initialize({
+        startOnLoad: false,
+        theme: target === 'dark' ? 'dark' : 'default',
+        securityLevel: 'strict'
+    });
+
+    try {
+        let seq = 0;
+        for (const wrapper of wrappers) {
+            const code = wrapper.dataset.code || '';
+            if (!code) continue;
+            try {
+                const { svg } = await mermaid.render(`export-mermaid-${seq++}`, code);
+                wrapper.classList.remove('mermaid-error');
+                wrapper.innerHTML = svg;
+            } catch (err) {
+                // 与预览一致：重渲染失败时保留原有内容
+                log.warn('export', `Mermaid 按导出主题重渲染失败，保留原样: ${err.message}`);
+            }
+        }
+    } finally {
+        mermaid.initialize({
+            startOnLoad: false,
+            theme: current === 'dark' ? 'dark' : 'default',
+            securityLevel: 'strict'
+        });
+    }
+}
+
+/**
  * 把 asset:// 协议的本地图片转成 data URL，尽量保证导出文件脱离原目录也能看。
  * 失败时保留原 src（不会中断导出）。
  */
@@ -2000,8 +2042,9 @@ async function exportCurrentTabAsHtml(theme) {
     const tab = tabs.find(t => t.id === activeTabId);
     if (!tab) return;
 
-    // 用户此刻看到的渲染结果
+    // 用户此刻看到的渲染结果（Mermaid 颜色跟随导出主题重渲染）
     const clone = cleanPreviewForExport();
+    await rerenderMermaidForTheme(clone, theme);
     await inlineAssetImages(clone);
 
     const baseName = (tab.name || '未命名.md')
@@ -2023,12 +2066,18 @@ async function exportCurrentTabAsHtml(theme) {
 
 // PDF 导出窗口索取当前预览内容：克隆 DOM、内嵌本地图片后回传
 if (isTauri) {
-    listen('pdf-export:request-content', async () => {
+    listen('pdf-export:request-content', async (event) => {
         try {
             const tab = tabs.find(t => t.id === activeTabId);
             if (!tab) throw new Error('没有活动标签页');
 
+            // 导出主题由 PDF 对话框单选决定；缺省跟随当前预览主题
+            const reqTheme = event.payload?.theme === 'dark' || event.payload?.theme === 'light'
+                ? event.payload.theme
+                : resolveTheme(currentTheme);
+
             const clone = cleanPreviewForExport();
+            await rerenderMermaidForTheme(clone, reqTheme);
             await inlineAssetImages(clone);
 
             const baseName = (tab.name || '未命名.md')

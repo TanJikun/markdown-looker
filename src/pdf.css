@@ -252,6 +252,12 @@ body {
 
     overflow: hidden;
     background: var(--bg);
+    /*
+     * 正文文字色必须在这里重设：#output 自身不设 color，靠 body 继承，
+     * 而 body 在截图容器外面、解析的是对话框主题的 --text。
+     * 浅色对话框导出深色 PDF 时，继承下来的是深灰文字。
+     */
+    color: var(--text);
 }
 
 .pdf-capture-viewport.theme-light {
@@ -277,4 +283,27 @@ body {
     margin: 0;
     /* 建立 BFC：包含子元素外边距，避免测量高度时首尾 margin 溢出 */
     display: flow-root;
+}
+
+/*
+ * Shiki 双主题跟随导出主题（截图容器），而不是对话框自身的 html.light。
+ * 用 :not(.theme-light) 提高优先级，压过 style.css 的 html.light .shiki 规则
+ * （否则对话框为浅色时，导出深色主题的代码高亮会被错染成浅色）。
+ */
+.pdf-capture-viewport:not(.theme-light) .shiki {
+    background-color: var(--code-bg) !important;
+    color: var(--shiki-dark) !important;
+}
+
+.pdf-capture-viewport:not(.theme-light) .shiki span {
+    color: var(--shiki-dark) !important;
+}
+
+.pdf-capture-viewport.theme-light .shiki {
+    background-color: var(--code-bg) !important;
+    color: var(--shiki-light) !important;
+}
+
+.pdf-capture-viewport.theme-light .shiki span {
+    color: var(--shiki-light) !important;
 }
