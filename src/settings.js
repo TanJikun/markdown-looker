@@ -11,6 +11,9 @@ const THEME_STORAGE_KEY = 'markdown-looker-theme';
 const VALID_THEMES = ['system', 'dark', 'light'];
 const systemDarkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
+import { initContextMenu } from './core/context-menu.js';
+initContextMenu();
+
 const tauri = window.__TAURI__;
 const invoke = tauri?.core?.invoke;
 const emit = tauri?.event?.emit;
