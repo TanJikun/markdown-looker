@@ -1124,6 +1124,99 @@ function switchTab(id) {
     }
 }
 
+// --- 标签页拖离分离为独立窗口 ---
+// 落点超出标签栏边界该像素数即视为"拖离"（浏览器同款行为）
+const TAB_DETACH_THRESHOLD = 16;
+let tabDragLastPos = null;
+
+document.addEventListener('dragover', (e) => {
+    const dragging = tabsContainer.querySelector('.tab.dragging');
+    if (!dragging) return;
+    tabDragLastPos = { x: e.clientX, y: e.clientY };
+    dragging.classList.toggle('detaching', isTabDragOutsideTabBar(tabDragLastPos));
+});
+
+function isTabDragOutsideTabBar(pos) {
+    const rect = tabsContainer.getBoundingClientRect();
+    return pos.x < rect.left - TAB_DETACH_THRESHOLD
+        || pos.x > rect.right + TAB_DETACH_THRESHOLD
+        || pos.y < rect.top - TAB_DETACH_THRESHOLD
+        || pos.y > rect.bottom + TAB_DETACH_THRESHOLD;
+}
+
+// 把标签分离为独立编辑器窗口：新窗口（同进程顶级窗口，效果同浏览器的拖出标签）
+// 加载 index.html?detached=1，就绪后握手取回标签内容；内容送达后才移除原标签，
+// 握手失败则保留原标签并关闭空窗口，避免内容丢失
+async function detachTabToWindow(tab, dropPos) {
+    const payload = {
+        name: tab.name,
+        content: tab.id === activeTabId ? editor.getValue() : tab.content,
+        path: tab.path,
+        isDirty: tab.isDirty,
+    };
+
+    const { WebviewWindow } = window.__TAURI__.webviewWindow;
+    const { getCurrentWindow } = window.__TAURI__.window;
+    const { listen, emitTo } = window.__TAURI__.event;
+    const label = 'editor-' + Date.now();
+
+    // 落点换算为屏幕逻辑坐标：innerPosition 是内容区原点的物理像素，除以缩放比后加客户端坐标
+    const opts = {
+        url: 'index.html?detached=1',
+        title: payload.name,
+        width: 980,
+        height: 720,
+        resizable: true,
+        dragDropEnabled: false, // 与主窗口一致，否则子窗口内 HTML5 拖拽（含再次分离）失效
+    };
+    try {
+        const win = getCurrentWindow();
+        const [innerPos, sf] = await Promise.all([win.innerPosition(), win.scaleFactor()]);
+        opts.x = Math.round(innerPos.x / sf + dropPos.x);
+        opts.y = Math.round(innerPos.y / sf + dropPos.y);
+    } catch (e) {
+        console.warn('计算分离窗口位置失败:', e);
+    }
+
+    const newWin = new WebviewWindow(label, opts);
+    newWin.once('tauri://error', (e) => {
+        log.error('app', `创建分离窗口失败: ${JSON.stringify(e)}`);
+    });
+
+    const ok = await new Promise((resolve) => {
+        let unlistenReady = null;
+        const cleanup = () => {
+            clearTimeout(timer);
+            if (unlistenReady) unlistenReady.then(fn => fn());
+        };
+        // 超时/窗口被提前关闭都视为失败，保留原标签
+        const timer = setTimeout(() => { cleanup(); resolve(false); }, 8000);
+        newWin.once('tauri://destroyed', () => { cleanup(); resolve(false); });
+        unlistenReady = listen('tab-detach-ready', async (e) => {
+            if (e.payload !== label) return;
+            try {
+                await emitTo(label, 'tab-detach-payload', payload);
+                cleanup();
+                resolve(true);
+            } catch (err) {
+                log.error('app', `推送标签内容失败: ${err}`);
+                cleanup();
+                resolve(false);
+            }
+        });
+    });
+
+    if (ok) {
+        log.info('app', `标签「${payload.name}」已分离为独立窗口 ${label}`);
+        removeTab(tab.id);
+    } else {
+        try {
+            const w = await WebviewWindow.getByLabel(label);
+            if (w) await w.close();
+        } catch (_) { /* noop */ }
+    }
+}
+
 function renderTabsUI() {
     tabsContainer.innerHTML = '';
     tabs.forEach(tab => {
@@ -1152,14 +1245,26 @@ function renderTabsUI() {
 
         el.onclick = () => switchTab(tab.id);
 
-        // 拖动排序：拖动过程中只移动 DOM 占位，落下后按 DOM 顺序同步 tabs 数组
+        // 拖动排序：拖动过程中只移动 DOM 占位，落下后按 DOM 顺序同步 tabs 数组；
+        // 拖离标签栏（超出容差）时分离为独立窗口
         el.addEventListener('dragstart', (e) => {
             e.dataTransfer.setData('text/plain', tab.id);
             e.dataTransfer.effectAllowed = 'move';
             el.classList.add('dragging');
+            tabDragLastPos = null;
         });
-        el.addEventListener('dragend', () => {
+        el.addEventListener('dragend', (e) => {
             el.classList.remove('dragging');
+            // dragend 在落点取消时坐标不可靠，用 dragover 持续记录的最后位置
+            const pos = tabDragLastPos || { x: e.clientX, y: e.clientY };
+            tabDragLastPos = null;
+            if (isTabDragOutsideTabBar(pos)) {
+                if (tabs.length > 1) {
+                    detachTabToWindow(tab, pos);
+                    return;
+                }
+                // 唯一标签不分离（它本身就是窗口），按普通取消处理
+            }
             const order = [...tabsContainer.querySelectorAll('.tab')]
                 .map(node => node.dataset.tabId)
                 .filter(id => tabs.some(t => t.id === id));
@@ -1829,22 +1934,59 @@ rebuildParsedShortcuts();
 setupGlobalShortcuts();
 loadShortcuts();
 
+// 由主窗口拖离分离出来的编辑器窗口（index.html?detached=1）
+const isDetachedWindow = isTauri && new URLSearchParams(location.search).has('detached');
+
+// 分离窗口就绪后向原窗口请求标签内容；超时未收到则退化为空白标签
+async function initDetachedWindow() {
+    const { getCurrentWindow } = window.__TAURI__.window;
+    const { listen, emit } = window.__TAURI__.event;
+    const label = getCurrentWindow().label;
+    let received = false;
+    const timer = setTimeout(() => {
+        if (!received) {
+            log.warn('app', '等待分离内容超时，创建空白标签');
+            createTab('未命名.md', '');
+        }
+    }, 8000);
+    await listen('tab-detach-payload', async (e) => {
+        if (received) return;
+        received = true;
+        clearTimeout(timer);
+        const p = e.payload || {};
+        log.info('file', `分离窗口载入: ${p.path || p.name || '未命名.md'}`);
+        createTab(p.name || '未命名.md', p.content || '', p.path || null);
+        const newTab = tabs[tabs.length - 1];
+        if (newTab && p.isDirty) {
+            newTab.isDirty = true;
+            renderTabsUI();
+        }
+        await emit('tab-detach-ready', label);
+    });
+    // listen 注册完成后才发就绪信号，避免原窗口在监听建立前推送
+    await emit('tab-detach-ready', label);
+}
+
 if (isTauri) {
     log.lifecycle('app', '应用启动');
     invoke('load_config')
         .then(cfg => setLogLevel(cfg?.log_level))
         .catch(e => log.warn('config', `启动读取配置失败: ${e}`));
 
-    listen('new-file-opened', async (event) => {
-        const path = event.payload;
-        try {
-            const fileData = await invoke('read_file', { path });
-            log.info('file', `打开文件: ${path}`);
-            createTab(getFileName(path), fileData.content, path);
-        } catch (e) {
-            log.error('file', `打开文件失败: ${path} — ${e}`);
-        }
-    });
+    if (!isDetachedWindow) {
+        listen('new-file-opened', async (event) => {
+            const path = event.payload;
+            try {
+                const fileData = await invoke('read_file', { path });
+                log.info('file', `打开文件: ${path}`);
+                createTab(getFileName(path), fileData.content, path);
+            } catch (e) {
+                log.error('file', `打开文件失败: ${path} — ${e}`);
+            }
+        });
+    } else {
+        initDetachedWindow();
+    }
 
     listen('settings:log-level-changed', (event) => {
         const level = event.payload && event.payload.level;
@@ -1891,19 +2033,22 @@ if (isTauri) {
         }
     });
 
-    invoke('get_initial_file').then(fileData => {
-        // Rust 侧仅在真正打开了文件时才返回 Some，
-        // 因此不能以 content 判断（空文件 content 为 ''）
-        if (fileData && fileData.path) {
-            log.info('file', `打开启动文件: ${fileData.path}`);
-            createTab(getFileName(fileData.path), fileData.content, fileData.path);
-        } else {
-            log.debug('file', '无启动文件，创建空白标签');
+    if (!isDetachedWindow) {
+        invoke('get_initial_file').then(fileData => {
+            // 分离窗口走 initDetachedWindow 接收内容，这里只处理真正的启动文件。
+            // Rust 侧仅在真正打开了文件时才返回 Some，
+            // 因此不能以 content 判断（空文件 content 为 ''）
+            if (fileData && fileData.path) {
+                log.info('file', `打开启动文件: ${fileData.path}`);
+                createTab(getFileName(fileData.path), fileData.content, fileData.path);
+            } else {
+                log.debug('file', '无启动文件，创建空白标签');
+                createTab('未命名.md', '');
+            }
+        }).catch(() => {
             createTab('未命名.md', '');
-        }
-    }).catch(() => {
-        createTab('未命名.md', '');
-    });
+        });
+    }
 } else {
     createTab('未命名.md', '');
 }

@@ -5,7 +5,8 @@
   "windows": [
     "main",
     "settings",
-    "pdf-export"
+    "pdf-export",
+    "editor-*"
   ],
   "permissions": [
     "core:default",
