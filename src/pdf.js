@@ -111,7 +111,8 @@ function readSettings() {
 }
 
 // ---------- 与主窗口交互 ----------
-function requestContent(timeoutMs = 60000) {
+// theme: 当前选中的导出主题，主窗口据此重渲染 Mermaid（颜色渲染时固化）
+function requestContent(theme, timeoutMs = 60000) {
     return new Promise((resolve, reject) => {
         let unlisten = null;
         const finish = (err, payload) => {
@@ -126,7 +127,7 @@ function requestContent(timeoutMs = 60000) {
         tauri.event.listen('pdf-export:content', (event) => finish(null, event.payload))
             .then((u) => {
                 unlisten = u;
-                return tauri.event.emit('pdf-export:request-content');
+                return tauri.event.emit('pdf-export:request-content', { theme });
             })
             .catch((e) => finish(e));
     });
@@ -224,7 +225,7 @@ async function runExport() {
         `边距 上${margins.top}/下${margins.bottom}/左${margins.left}/右${margins.right}mm，主题 ${theme}`);
     try {
         setStatus('正在获取预览内容…');
-        const payload = await requestContent();
+        const payload = await requestContent(theme);
         if (!payload || payload.error) {
             throw new Error(payload?.error || '未获取到预览内容');
         }
