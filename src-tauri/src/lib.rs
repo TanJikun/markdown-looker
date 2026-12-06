@@ -435,6 +435,24 @@ async fn save_html_dialog(
 }
 
 #[tauri::command]
+async fn save_word_dialog(
+    app: tauri::AppHandle,
+    default_name: Option<String>,
+) -> Result<Option<String>, String> {
+    let mut dialog = app
+        .dialog()
+        .file()
+        .add_filter("Word 文档", &["docx"]);
+
+    if let Some(name) = default_name {
+        dialog = dialog.set_file_name(name);
+    }
+
+    let file_path = dialog.blocking_save_file();
+    Ok(file_path.map(file_path_to_string))
+}
+
+#[tauri::command]
 async fn save_pdf_dialog(
     app: tauri::AppHandle,
     default_name: Option<String>,
@@ -517,6 +535,7 @@ pub fn run() {
             open_dialog,
             save_dialog,
             save_html_dialog,
+            save_word_dialog,
             save_pdf_dialog,
             save_file_base64,
             load_config,
