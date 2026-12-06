@@ -21,3 +21,6 @@ Thumbs.db
 # 忽略本地环境变量文件（防止意外泄露密钥，虽然现在没用到但建议保留）
 .env
 .env.local
+
+# 忽略本地测试用的 markdown 文件夹
+/很多markdown文件/
