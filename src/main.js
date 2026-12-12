@@ -2299,14 +2299,14 @@ async function exportCurrentTabAsWord() {
 
     const baseName = (tab.name || '未命名.md')
         .replace(/\.(md|markdown|mdx|txt)$/i, '');
-    const { segments, links } = splitWordDocument(clone);
+    const { segments, links, images } = splitWordDocument(clone);
 
     try {
         const path = await invoke('save_word_dialog', {
             defaultName: `${baseName}.docx`,
         });
         if (!path) return;
-        await invoke('save_file_base64', { path, data: await htmlToDocxBase64(segments, links, baseName) });
+        await invoke('save_file_base64', { path, data: await htmlToDocxBase64(segments, links, baseName, images) });
         log.info('export', `导出 Word: ${path}`);
     } catch (e) {
         log.error('export', `导出 Word 失败: ${e}`);
