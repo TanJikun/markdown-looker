@@ -7,7 +7,7 @@ html {
     --border: #3D444D;
     --text: #e6edf3;
     --muted: #8b949e;
-    --accent: #58a6ff;
+    --accent: #d0d7de;
     --hover-bg: #151B23;
     --hover-bg: #151B23;
     --scroll-track: #0D1117;
@@ -20,7 +20,7 @@ html.light {
     --border: #454C54;
     --text: #1f2328;
     --muted: #656d76;
-    --accent: #0969da;
+    --accent: #1f2328;
     --hover-bg: #f6f8fa;
     --hover-bg: #f6f8fa;
     --scroll-track: #ffffff;
