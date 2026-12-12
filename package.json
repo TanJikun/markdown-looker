@@ -12,6 +12,7 @@
     },
     "dependencies": {
         "@tauri-apps/api": "^2.0.0",
+        "docx": "^9.16.2",
         "dompurify": "^3.0.8",
         "jspdf": "^4.2.1",
         "jszip": "^3.10.2",

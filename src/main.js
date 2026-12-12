@@ -11,7 +11,7 @@ import mermaid from 'mermaid';
 
 import {
     prepareWordClone,
-    buildWordHtml,
+    splitWordDocument,
     htmlToDocxBase64,
 } from './word-export.js';
 
@@ -2281,7 +2281,7 @@ async function exportCurrentTabAsHtml(theme) {
 }
 
 // ==================== 导出 Word ====================
-// 浅色导出：Mermaid/公式转 PNG、全部图片尽量内嵌、样式固化（见 word-export.js）。
+// 浅色导出：公式转 OMML 原生公式、Mermaid 转透明 PNG、全部图片尽量内嵌、样式固化（见 word-export.js）。
 async function exportCurrentTabAsWord() {
     if (!isTauri) {
         alert('导出功能需要在桌面版中使用');
@@ -2299,14 +2299,14 @@ async function exportCurrentTabAsWord() {
 
     const baseName = (tab.name || '未命名.md')
         .replace(/\.(md|markdown|mdx|txt)$/i, '');
-    const html = buildWordHtml(clone.outerHTML, baseName);
+    const { segments, links } = splitWordDocument(clone);
 
     try {
         const path = await invoke('save_word_dialog', {
             defaultName: `${baseName}.docx`,
         });
         if (!path) return;
-        await invoke('save_file_base64', { path, data: await htmlToDocxBase64(html) });
+        await invoke('save_file_base64', { path, data: await htmlToDocxBase64(segments, links, baseName) });
         log.info('export', `导出 Word: ${path}`);
     } catch (e) {
         log.error('export', `导出 Word 失败: ${e}`);
