@@ -11,8 +11,11 @@
 ## 核心特性
 
 - **极致丝滑的滚动同步**：移植并重构了 [markups](https://github.com/Nir-Bhay/markups) 的源码行号（`data-source-line`）锚点映射算法，无论快速拖拽还是慢速滚动，左右两侧都能完美对齐，告别滚轮漂移。
+
 - **强大的编辑器底座**：左侧采用 VS Code 同款的 **Monaco Editor**，提供顶级的 Markdown 语法高亮和编辑体验。
+
 - **内置 Markdown 工具栏**：标签页下方提供一整条 Markdown 快捷工具栏，分为五组，覆盖常用写作操作：
+
   - **行内格式**：加粗、斜体、删除线、行内代码、文本高亮。仅在编辑器存在非空选区时可用。
   - **标题**：H1 - H6，对选区覆盖的每一行行首直接追加 `#` 前缀。
   - **列表**：无序列表、有序列表（按非空行自动编号）、任务列表（`- [ ] ` / `- [x] ` 逐行切换）。
@@ -20,34 +23,50 @@
   - **块级**：引用、警示块（NOTE / TIP / IMPORTANT / WARNING / CAUTION）、分割线。
 
   所有操作均为**单步撤销**，且只作用于左侧编辑器，不会误改预览区。
+
 - **多标签页**：支持多文件标签切换，每个标签右侧带关闭按钮。标签名后会显示未保存标记（●）。
+
 - **未保存保护**：关闭标签或关闭窗口时，若存在未保存文件，会逐个弹出「取消 / 不保存 / 保存」三按钮确认框。点「取消」（或按 Esc）中止关闭流程，「不保存」直接丢弃更改并关闭，「保存」保存后关闭。
+
 - **全功能渲染支持**：
+
   - 支持 **Mermaid** 流程图/时序图渲染，支持「一键复制代码」和「全屏查看」。
   - 支持 **KaTeX** 数学公式渲染（`$ ... $` 与 `$$ ... $$`）。
   - 支持 **Shiki** 代码块语法高亮，深浅主题切换零重新渲染，代码块右上角自带「一键复制」按钮。
   - 支持 GitHub 风格的 Alert 警告块（NOTE, TIP, WARNING 等）。
+
 - **导出为单文件 HTML**：菜单栏「导出 → HTML」提供深色 / 浅色两个选项，把**当前标签页**的渲染结果原样导出为一个自包含 HTML 文件。
+
   - 导出内容 = 用户此刻看到的预览，Mermaid 图、Shiki 高亮、KaTeX 公式、GitHub Alert 全部保留。
   - 样式（`style.css` + `katex.min.css`）以字符串内嵌，脱离原目录双击即可打开。
   - 深色 / 浅色按所选模式固化到 `<html class="light">`，不依赖系统主题。
   - 自动剔除仅供软件内交互的按钮（代码复制、Mermaid 全屏）和 `data-source-line` 锚点。
   - 本地图片（`asset:` 协议）尝试转为 data URL 内嵌，失败则保留原路径，不中断导出。
+
 - **导出为 PDF**：菜单栏「导出 → PDF」弹出独立设置窗口，把**当前标签页**的渲染结果按页导出为 PDF 文件。
+
   - 可选页面尺寸（A3 / A4 / A5 / 自定义毫米值）、横向 / 纵向、四边页边距（毫米）、深色 / 浅色主题（深色导出整页同色，无白边）。
   - Mermaid 图、Shiki 高亮、KaTeX 公式原样保留（截图式渲染，约 288dpi）；代价是 PDF 内文字不可选中，但外部链接（http/https/mailto）可点击。
   - 图表与代码高亮的配色在预览渲染时确定，如需与所选主题完全一致，先切换软件主题再导出。
-- **导出为 Word**：菜单栏「导出 → Word」**一键**把当前标签页导出为 `.docx` 文件，无任何设置弹窗，固定浅色主题（纸张大小、页边距等在 Word 里随时可改，无需导出前选择）。
+
+- **导出为 Word**：菜单栏「导出 → Word」**一键**把当前标签页导出为 `.docx` 文件
+
   - 打包逻辑内联改写自 [html-docx-js-typescript](https://github.com/caiyexiang/html-docx-js-typescript)（MIT）的 altChunk 方案：Word 打开时自行渲染内嵌内容，**正文可编辑**，标题、表格、列表、图片、链接均保留。
-  - 导出前自动完成：浅色主题下计算样式固化为内联样式、Mermaid SVG 与 KaTeX 公式固化为高清 PNG 内嵌、本地与远程图片尽量内嵌、剔除软件内交互按钮与锚点。
+  - 导出前自动完成：浅色主题下计算样式固化为内联样式、正文段落里的 KaTeX 公式转为 Word 原生 OMML 公式（可在 Word 中继续编辑）、Mermaid SVG 固化为透明背景高清 PNG、本地与远程图片尽量内嵌、剔除软件内交互按钮与锚点。
   - MHT 部件严格按 MIME 规范 76 列换行（修复原库大图在 Word 中显示为红叉的问题）。
-  - 已知局限：公式与流程图在 Word 中以图片呈现（清晰但不可当作公式/图形编辑）；建议使用 Microsoft Word 打开，WPS 等办公套件对 altChunk 文档的兼容性有限。追求打印级保真请用 PDF 导出。
+  - 已知局限：Word 的 HTML 导入滤镜不解析公式，含公式段落以原生 OOXML 与正文 HTML 交错混排；表格/列表/引用块内的公式以透明背景 PNG 回退；流程图为透明背景图片（均清晰但不可当作公式/图形编辑）；建议使用 Microsoft Word 打开，WPS 等办公套件对 altChunk 文档的兼容性有限。追求打印级保真请用 PDF 导出。
+
 - **轻量级代码高亮**：
+
   - 内置 9 种常用语言（Java、C、C++、Python、Rust、JavaScript、HTML、CSS、Markdown），打包进主程序，首屏零闪烁。
   - 其余语言通过 exe 同级 `langs/` 目录按需加载，按实际使用选择性放入语法文件，不占打包体积。
+
 - **轻量级桌面应用**：打包生成的 `.exe` 体积小巧，启动迅速，原生支持文件关联（双击 `.md` 文件直接打开）。
+
 - **主题**：支持跟随系统 / 深色 / 浅色三种模式，自动记忆到本地存储与 Tauri 配置文件。
+
 - **可视化设置窗口**：独立的设置界面，按面板动态加载，修改即时写入 `config.json`：
+
   - **外观**：主题三选一、渲染模式（双栏 / 预览 / 源码）、设置窗口大小（相对主窗口的百分比，拖动实时预览）。
   - **图床**：插入图片行为（本地 / 云端），本地支持固定位置 / 相同目录 / 子目录三种策略，云端集成 [PicNexus](https://github.com/littlecode/PicNexus) CLI。
   - **快捷键**：表格化管理所有动作的快捷键，支持编辑、重置、解绑，可录制多段序列（如 `Ctrl+K Ctrl+S`），并做冲突检测。
@@ -57,6 +76,7 @@
 本项目采用前后端分离的现代化桌面开发架构：
 
 ### 前端 (Frontend)
+
 - **构建工具**: [Vite](https://vitejs.dev/) (极致的前端构建体验)
 - **核心语言**: 原生 JavaScript (ES Modules)
 - **编辑器引擎**: [Monaco Editor](https://microsoft.github.io/monaco-editor/)
@@ -72,6 +92,7 @@
 - **UI 样式**: 原生 CSS 变量 (支持深色/浅色主题无缝切换)
 
 ### 后端与打包 (Backend & Bundler)
+
 - **桌面框架**: [Tauri (v2)](https://tauri.app/)
 - **后端语言**: [Rust](https://www.rust-lang.org/)
 - **系统交互**: 通过 Tauri IPC 实现原生的文件读写、系统对话框调用、窗口主题控制、窗口关闭拦截，以及额外语言语法文件的按需读取。
@@ -97,7 +118,7 @@ markdown-looker/
 │   │   └── shortcuts.js          # 快捷键
 │   ├── toolbar.js                # Markdown 工具栏逻辑
 │   ├── toolbar-icons.js          # 工具栏图标
-│   ├── word-export.js            # Word 导出核心（浅色样式固化 / Mermaid 转 PNG / docx 打包）
+│   ├── word-export.js            # Word 导出核心（浅色样式固化 / 公式转 OMML / Mermaid 透明 PNG / docx 打包）
 │   ├── settings.js               # 设置窗口入口：导航 + 面板挂载
 │   ├── main.js                   # 应用入口，串联 Monaco 与 Markdown 渲染
 │   └── style.css                 # 全局 UI 与 Markdown 渲染样式
@@ -134,17 +155,21 @@ langs/
 ## 开发与构建
 
 ### 环境准备
+
 请确保你已安装：
+
 1. [Node.js](https://nodejs.org/) (推荐 v24+)
 2. [Rust](https://www.rust-lang.org/tools/install) (通过 rustup 安装)
 3. [Tauri CLI](https://tauri.app/v1/guides/getting-started/prerequisites)
 
 ### 安装依赖
+
 ```bash
 npm install
 ```
 
 ### 本地开发调试
+
 ```bash
 # 启动纯前端浏览器预览 (推荐用于调试 UI 和同步逻辑)
 npm run dev
@@ -187,10 +212,10 @@ Tauri 无法在 Windows 上交叉编译 macOS 应用，macOS 版本通过 GitHub
 
 ### 两个构建入口
 
-| 入口 | 平台 | 行为 |
-| :--- | :--- | :--- |
-| `build.bat` | Windows | 本地 `tauri build` → 复制裸 exe 到 `D:\software\markdown looker` |
-| `build-macos.bat` | macOS | 触发 GitHub Actions → 等待完成 → 下载 `.dmg` 到 `D:\software\markdown looker\macOS` |
+| 入口              | 平台    | 行为                                                                                |
+|:----------------- |:------- |:----------------------------------------------------------------------------------- |
+| `build.bat`       | Windows | 本地 `tauri build` → 复制裸 exe 到 `D:\software\markdown looker`                    |
+| `build-macos.bat` | macOS   | 触发 GitHub Actions → 等待完成 → 下载 `.dmg` 到 `D:\software\markdown looker\macOS` |
 
 ### 平台配置：tauri.macos.conf.json
 
@@ -227,25 +252,31 @@ Tauri 在 `signingIdentity` 缺失时会**静默跳过** codesign 阶段，产�
 Ad-hoc 签名已消除「已损坏」错误。若仍提示「无法验证开发者」，任选一种：
 
 **方式一：右键打开（最简单）**
+
 1. Finder 中**右键点击** `Markdown Looker.app` → 打开。
 2. 弹窗中再点「打开」。
 3. 之后可正常双击启动。
 
 **方式二：系统设置放行**
+
 1. 双击应用 → 弹窗点「完成」。
 2. **系统设置 → 隐私与安全性** → 底部找到被拦截提示 → 点「仍要打开」。
 3. 输入密码确认。
 
 **方式三：终端去除隔离属性（备用）**
+
 ```bash
 xattr -cr /Applications/Markdown\ Looker.app
 ```
+
 仅在个别系统版本仍拦截时使用；Ad-hoc 签名正常时不需要这一步。提示「已损坏」但 App 实际完好时，也可用此命令修复。
 
 **方式四：临时关闭 Gatekeeper（不推荐）**
+
 ```bash
 sudo spctl --master-disable
 ```
+
 全局关闭应用来源检查，降低系统安全性，仅在清楚后果时使用。
 
 ## 代码高亮与额外语言
@@ -293,13 +324,13 @@ https://raw.githubusercontent.com/shikijs/textmate-grammars-themes/main/packages
 
 将下载的文件放入 **exe 同级目录下的 `langs/` 文件夹**，并重命名为 `<语言标记>.tmLanguage.json` 格式。文件名中的 `<语言标记>` 必须与 Markdown 代码块中 ` ``` ` 后写的语言名一致。
 
-| Markdown 中写法 | 源文件名 | 放入 `langs/` 后重命名为 |
-| :--- | :--- | :--- |
-| ` ```go ` | `go.json` | `go.tmLanguage.json` |
-| ` ```ruby ` | `ruby.json` | `ruby.tmLanguage.json` |
-| ` ```bash ` | `shellscript.json` | `bash.tmLanguage.json` |
-| ` ```json ` | `json.json` | `json.tmLanguage.json` |
-| ` ```yaml ` | `yaml.json` | `yaml.tmLanguage.json` |
+| Markdown 中写法 | 源文件名           | 放入 `langs/` 后重命名为 |
+|:--------------- |:------------------ |:------------------------ |
+| ` ```go `       | `go.json`          | `go.tmLanguage.json`     |
+| ` ```ruby `     | `ruby.json`        | `ruby.tmLanguage.json`   |
+| ` ```bash `     | `shellscript.json` | `bash.tmLanguage.json`   |
+| ` ```json `     | `json.json`        | `json.tmLanguage.json`   |
+| ` ```yaml `     | `yaml.json`        | `yaml.tmLanguage.json`   |
 
 注意：`bash` 在 `tm-grammars` 中的原始文件名是 `shellscript.json`，需要特别留意重命名。
 
@@ -308,35 +339,35 @@ https://raw.githubusercontent.com/shikijs/textmate-grammars-themes/main/packages
 Shiki 高亮器内置了一张别名映射表，以下写法可直接识别为对应语言，无需重复放置语法文件：
 
 | Markdown 中写法 | 实际加载语言 |
-| :--- | :--- |
-| `js` | `javascript` |
-| `py` | `python` |
-| `md` | `markdown` |
-| `c++` / `cxx` | `cpp` |
-| `h` | `c` |
-| `hpp` | `cpp` |
-| `sh` / `shell` | `bash` |
-| `htm` | `html` |
+|:--------------- |:------------ |
+| `js`            | `javascript` |
+| `py`            | `python`     |
+| `md`            | `markdown`   |
+| `c++` / `cxx`   | `cpp`        |
+| `h`             | `c`          |
+| `hpp`           | `cpp`        |
+| `sh` / `shell`  | `bash`       |
+| `htm`           | `html`       |
 
 ### 四、行为说明
 
-| 场景 | 行为 |
-| :--- | :--- |
-| 内置 9 种语言 | 首帧高亮，零闪烁 |
-| 额外语言，`langs/` 存在对应文件 | 首帧纯文本，文件读取完成后替换为高亮 |
-| 额外语言，`langs/` 缺失文件 | 永久纯文本，不报错 |
-| 额外语言，JSON 损坏或格式不合法 | 永久纯文本，控制台输出警告 |
-| 浏览器环境（`npm run dev`） | 仅内置 9 种语言高亮，额外语言全部回退纯文本 |
-| 深浅主题切换 | 不重新高亮，仅通过 CSS 变量切换颜色 |
+| 场景                            | 行为                                        |
+|:------------------------------- |:------------------------------------------- |
+| 内置 9 种语言                   | 首帧高亮，零闪烁                            |
+| 额外语言，`langs/` 存在对应文件 | 首帧纯文本，文件读取完成后替换为高亮        |
+| 额外语言，`langs/` 缺失文件     | 永久纯文本，不报错                          |
+| 额外语言，JSON 损坏或格式不合法 | 永久纯文本，控制台输出警告                  |
+| 浏览器环境（`npm run dev`）     | 仅内置 9 种语言高亮，额外语言全部回退纯文本 |
+| 深浅主题切换                    | 不重新高亮，仅通过 CSS 变量切换颜色         |
 
 ## 快捷键
 
-| 快捷键 | 功能 |
-| :--- | :--- |
-| `Ctrl + O` | 打开文件 |
-| `Ctrl + S` | 保存当前标签 |
-| `Ctrl + Shift + S` | 另存为 |
-| `Esc` | 关闭 Mermaid 全屏 / 关闭保存确认弹窗 |
+| 快捷键             | 功能                                 |
+|:------------------ |:------------------------------------ |
+| `Ctrl + O`         | 打开文件                             |
+| `Ctrl + S`         | 保存当前标签                         |
+| `Ctrl + Shift + S` | 另存为                               |
+| `Esc`              | 关闭 Mermaid 全屏 / 关闭保存确认弹窗 |
 
 > 除默认快捷键外，所有动作均可通过「设置 → 快捷键」重新绑定，支持多段序列（如 `Ctrl+K Ctrl+S`），并区分左右修饰键和小键盘主键。
 
@@ -345,7 +376,7 @@ Shiki 高亮器内置了一张别名映射表，以下写法可直接识别为�
 - 感谢 [Nir-Bhay/markups](https://github.com/Nir-Bhay/markups) 项目提供的滚动同步解决方案。
 - 感谢 [Shiki](https://shiki.style/) 与 [textmate-grammars-themes](https://github.com/shikijs/textmate-grammars-themes) 提供的语法与主题资源。
 - PDF 导出基于 [jsPDF](https://github.com/parallax/jsPDF)（MIT）与 [modern-screenshot](https://github.com/qq15725/modern-screenshot)（MIT）：modern-screenshot 负责预览内容的逐页截图，jsPDF 负责按所选页面尺寸/边距组装 PDF 文件。
-- Word 导出基于 [html-docx-js-typescript](https://github.com/caiyexiang/html-docx-js-typescript)（MIT，html-docx-js 的 TypeScript 重写版，打包逻辑已内联改写进 `src/word-export.js`）与 modern-screenshot（MIT）：modern-screenshot 负责 Mermaid 与公式的 PNG 截图，打包层负责把 HTML 按 MIME 规范组装为 altChunk `.docx`。
+- Word 导出基于 [html-docx-js-typescript](https://github.com/caiyexiang/html-docx-js-typescript)（MIT，html-docx-js 的 TypeScript 重写版，打包逻辑已内联改写进 `src/word-export.js`）、[modern-screenshot](https://github.com/qq15725/modern-screenshot)（MIT）与 [docx](https://github.com/dolanmiu/docx)（MIT）：modern-screenshot 负责 Mermaid 的透明 PNG 截图，docx 的 `latexToMath` 负责把 KaTeX 公式的原始 TeX 解析为 Word 原生 OMML 公式，打包层负责把 HTML 按 MIME 规范组装为 altChunk `.docx`。
 
 ## License
 

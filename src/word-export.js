@@ -3,14 +3,20 @@
 // 打包采用 altChunk 方案（打包逻辑改写自 html-docx-js-typescript，MIT，
 // (c) 2020 caiyexiang / (c) 2014 Evidence Prime）：把 HTML 打成 MHT 塞进 .docx，
 // Word 打开时自行渲染嵌入的 HTML，内容可编辑、纸张/页边距可在 Word 里改。
+// 实测 Word 的 HTML 导入滤镜不解析 OMML/MathML（altChunk 与 .htm 均只显示文本），
+// 公式不能混在 HTML 里：document.xml 用多 altChunk 与原生段落交错组装
+// （见 splitWordDocument），公式段落以原生 OOXML 呈现。
 //
 // 相比原库的修复（原实现大图在 Word 中显示红叉）：
 // 1. 所有 MHT 部件统一用 base64 编码并按 MIME 规范 76 列换行
 //    （原库 base64 图片部件整块一行、HTML 部件用不完整的 quoted-printable）；
-// 2. 公式（KaTeX）与 Mermaid 在导出时固化为 PNG（Word 没有 KaTeX 字体，
-//    也不渲染 inline SVG）。
+// 2. p/标题块里的公式转 Word 原生 OMML 公式（KaTeX 附带的原始 TeX 经 docx
+//    的 latexToMath 解析，Word 里可继续编辑）；表格/列表等复杂容器、或语法
+//    不支持的公式回退透明背景 PNG；
+// 3. Mermaid 不渲染 inline SVG，转成透明背景 PNG 内嵌。
 import JSZip from 'jszip';
 import { domToCanvas } from 'modern-screenshot';
+import { Math as WordMath, latexToMath } from 'docx/math';
 import { log } from './core/logger.js';
 
 // =========================================================
@@ -76,13 +82,14 @@ function fixShikiColors(root) {
 }
 
 // =========================================================
-// 2. 公式 / Mermaid 固化为 PNG
+// 2. 公式转原生 OMML / Mermaid 转透明 PNG
 // =========================================================
 
 async function rasterizeToImg(el, scale) {
     const w = el.offsetWidth;
     const h = el.offsetHeight;
-    const canvas = await domToCanvas(el, { scale, backgroundColor: '#ffffff' });
+    // 不垫底色：透明底 PNG，页面任何背景色上都干净
+    const canvas = await domToCanvas(el, { scale });
     const img = document.createElement('img');
     img.src = canvas.toDataURL('image/png');
     // PNG 是 scale 倍图，按原始尺寸回写。用 width/height 属性而非 style——
@@ -92,10 +99,11 @@ async function rasterizeToImg(el, scale) {
     el.replaceWith(img);
 }
 
-// Word 打开 altChunk 文档时不渲染 inline SVG，Mermaid 图转成 PNG 内嵌
+// Word 打开 altChunk 文档时不渲染 inline SVG，Mermaid 图转成透明背景 PNG 内嵌
 async function rasterizeMermaidForWord(root) {
     for (const svg of [...root.querySelectorAll('.mermaid-wrapper svg')]) {
         try {
+            svg.style.setProperty('background-color', 'transparent');
             await rasterizeToImg(svg, 2);
         } catch (e) {
             log.warn('export', `Mermaid 转 PNG 失败，保留 SVG: ${e.message}`);
@@ -103,9 +111,83 @@ async function rasterizeMermaidForWord(root) {
     }
 }
 
-// Word 没有 KaTeX 字体，HTML 版公式会退化成纯文本，统一截图内嵌
-async function rasterizeKatexForWord(root) {
+// KaTeX 渲染时在 .katex-mathml（视觉隐藏）里附带原始 TeX（annotation），
+// docx 的 latexToMath 把它解析成 Word 原生公式（OMML）。
+// OMML 不能混进 altChunk HTML（Word 导入滤镜不解析），预转换结果挂在元素的
+// __wordOmml 属性上（JS 属性不进入 HTML 序列化），供 splitWordDocument 原生化；
+// 无法原生化（复杂容器/语法不支持）的公式在此回退为透明背景 PNG。
+
+const escXml = (s) => String(s).replace(/[<>&"]/g, c => (
+    { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]
+));
+
+// docx 组件 prepForXml 产出 xml-js 风格的 JSON 树（仅三种形态）：
+// { key: [children...] }、{ key: {} }、属性 { _attr: { name: value } }，文本为字符串
+function jsonToXml(node) {
+    const [key, value] = Object.entries(node)[0];
+    let attrs = '';
+    let inner = '';
+    const walk = (item) => {
+        if (item == null) return;
+        if (typeof item === 'string' || typeof item === 'number') { inner += escXml(item); return; }
+        if (Array.isArray(item)) { item.forEach(walk); return; }
+        for (const [k, v] of Object.entries(item)) {
+            if (k === '_attr') {
+                attrs += Object.entries(v).map(([an, av]) => ` ${an}="${escXml(av)}"`).join('');
+            } else {
+                inner += jsonToXml({ [k]: v });
+            }
+        }
+    };
+    if (Array.isArray(value)) value.forEach(walk);
+    else walk(value);
+    return inner === '' ? `<${key}${attrs}/>` : `<${key}${attrs}>${inner}</${key}>`;
+}
+
+// 与正文浅色固化色一致（LIGHT_VARS 里的 --text）
+const WORD_TEXT_COLOR = '1F2328';
+
+function texToOmml(tex) {
+    const mathObj = new WordMath({ children: latexToMath(tex) });
+    // Math 组件序列化只用 context.stack；file/viewWrapper 仅 Packer 全文档需要。
+    // docx 不写 xml:space，Word 会丢 m:t 的首尾空格，统一补上。
+    // 公式 run 显式上正文色：Word 深色模式不反转公式的自动色（会黑底黑字不可见）
+    return jsonToXml(mathObj.prepForXml({ stack: [] }))
+        .replace(/<m:t>/g, '<m:t xml:space="preserve">')
+        .replace(/<m:r><m:t/g, `<m:r><w:rPr><w:color w:val="${WORD_TEXT_COLOR}"/></w:rPr><m:t`)
+        .replace(/<\/m:rPr><m:t/g, `</m:rPr><w:rPr><w:color w:val="${WORD_TEXT_COLOR}"/></w:rPr><m:t`);
+}
+
+// 只有 p/标题块里的公式才值得原生化；表格/列表/引用块等复杂容器里的公式
+// 回退 PNG 留在 HTML 段（容器结构无法安全转成 OOXML 段落）。
+// marked 块级公式的真实输出是顶层裸 span.katex-display（不在 p 里），同样原生化。
+function inSimpleBlock(el, root) {
+    let n = el.parentElement;
+    while (n && n !== root) {
+        if (/^(P|H[1-6])$/.test(n.tagName)) return true;
+        if (!(n.classList && n.classList.contains('katex-display'))) return false;
+        n = n.parentElement;
+    }
+    // 循环正常退出（到 root）：仅顶层裸 .katex-display（marked 块级公式输出）合法
+    return n === root && el.closest('.katex-display')?.parentElement === root;
+}
+
+async function convertKatexForWord(root) {
+    const fallbacks = [];
     for (const el of [...root.querySelectorAll('.katex')]) {
+        let omml = null;
+        if (inSimpleBlock(el, root)) {
+            try {
+                const tex = el.querySelector('annotation')?.textContent;
+                if (tex) omml = texToOmml(tex);
+            } catch (e) {
+                log.warn('export', `公式转 OMML 失败，回退 PNG: ${e.message}`);
+            }
+        }
+        if (omml) el.__wordOmml = omml;
+        else fallbacks.push(el);
+    }
+    for (const el of fallbacks) {
         try {
             await rasterizeToImg(el, 3);
         } catch (e) {
@@ -131,8 +213,8 @@ export async function prepareWordClone(clone) {
 
     try {
         fixShikiColors(clone);
+        await convertKatexForWord(clone);
         await rasterizeMermaidForWord(clone);
-        await rasterizeKatexForWord(clone);
         inlineComputedStyles(clone);
     } finally {
         sandbox.remove();
@@ -141,14 +223,115 @@ export async function prepareWordClone(clone) {
 }
 
 // =========================================================
+// 3.5 块级拆分：公式段原生化 OOML，与 HTML 段交错
+// =========================================================
+
+// 原生段落支持的行内格式（刻意精简，公式段不追求完整样式还原）
+const W_RPR = {
+    B: '<w:b/>', STRONG: '<w:b/>',
+    I: '<w:i/>', EM: '<w:i/>',
+    CODE: '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>',
+    DEL: '<w:strike/>', S: '<w:strike/>', U: '<w:u w:val="single"/>',
+    MARK: '<w:highlight w:val="yellow"/>',
+};
+
+const wRun = (text) => `<w:r><w:t xml:space="preserve">${escXml(text)}</w:t></w:r>`;
+
+// 给自产 runs 里尚未带 rPr 的 w:r 注入格式（嵌套调用内层先生效）
+const withRpr = (runs, rpr) => (rpr ? runs.replace(/<w:r>(?!<w:rPr>)/g, `<w:r><w:rPr>${rpr}</w:rPr>`) : runs);
+
+// 行内流 → OOXML runs 序列。块内 .katex 均已通过预转换（__wordOmml 存在）。
+function inlineToOoxml(node, linkHrefs) {
+    let out = '';
+    for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+            out += wRun(child.textContent);
+        } else if (child.nodeType === Node.ELEMENT_NODE) {
+            if (child.classList.contains('katex')) {
+                out += child.__wordOmml || wRun(child.textContent);
+                continue;
+            }
+            if (child.tagName === 'BR') { out += '<w:r><w:br/></w:r>'; continue; }
+            if (child.tagName === 'A') {
+                const id = `hlink${linkHrefs.push(child.getAttribute('href') || '') - 1}`;
+                const inner = withRpr(inlineToOoxml(child, linkHrefs),
+                    '<w:color w:val="0563C1"/><w:u w:val="single"/>');
+                out += `<w:hyperlink r:id="${id}">${inner}</w:hyperlink>`;
+                continue;
+            }
+            if (child.tagName === 'IMG') {
+                log.warn('export', '公式段落中的行内图片暂不支持，已忽略；建议图片独立成段');
+                continue;
+            }
+            out += withRpr(inlineToOoxml(child, linkHrefs), W_RPR[child.tagName] || '');
+        }
+    }
+    return out;
+}
+
+// 单个顶层块 → OOXML 段落。调用方保证块内公式全部 __wordOmml 就绪。
+function blockToOoxml(block, linkHrefs) {
+    // 顶层裸 katex-display（marked 块级公式的真实输出形态）：独立展示段
+    if (block.classList.contains('katex-display')) {
+        return `<w:p><m:oMathPara>${block.querySelector('.katex').__wordOmml}</m:oMathPara></w:p>`;
+    }
+    const kids = [...block.children];
+    // 纯行间公式块（段落里只有 katex-display）：独立展示段落
+    if (kids.length && kids.every(k => k.classList.contains('katex-display'))) {
+        return kids.map(k => `<w:p><m:oMathPara>${k.querySelector('.katex').__wordOmml}</m:oMathPara></w:p>`).join('');
+    }
+    let runs = inlineToOoxml(block, linkHrefs);
+    const size = { H1: '32', H2: '28', H3: '26', H4: '24', H5: '24', H6: '24' }[block.tagName];
+    if (size) runs = withRpr(runs, `<w:b/><w:sz w:val="${size}"/>`);
+    return `<w:p>${runs}</w:p>`;
+}
+
+/**
+ * 把处理完的 clone 拆成交错段：
+ * - {kind:'html'}：常规内容块，继续打包为 HTML altChunk（保留表格/图片/样式）；
+ * - {kind:'ooxml'}：含公式的 p/标题块原生转出的 OOXML 段落串。
+ * 块内公式全部转换成功才原生化，否则整块留在 HTML 段（公式已是 PNG 回退）。
+ * links 为原生化段落里收集的全部外链（打包层生成 hyperlink 关系）。
+ */
+export function splitWordDocument(root) {
+    const segments = [];
+    const links = [];
+    let htmlBuf = [];
+    const flush = () => {
+        if (htmlBuf.length) {
+            segments.push({ kind: 'html', html: htmlBuf.join('\n') });
+            htmlBuf = [];
+        }
+    };
+    for (const block of [...root.children]) {
+        const katexs = block.querySelectorAll('.katex');
+        // 可原生化的块：顶层裸 katex-display，或含公式且全部转换成功的 p/标题块
+        let native = false;
+        if (block.classList.contains('katex-display')) {
+            native = !!block.querySelector('.katex')?.__wordOmml;
+        } else if (/^(P|H[1-6])$/.test(block.tagName) && katexs.length) {
+            native = [...katexs].every(k => k.__wordOmml);
+        }
+        if (!native) {
+            htmlBuf.push(block.outerHTML);
+            continue;
+        }
+        flush();
+        segments.push({ kind: 'ooxml', xml: blockToOoxml(block, links) });
+    }
+    flush();
+    return { segments, links };
+}
+
+// =========================================================
 // 4. docx 打包（altChunk，改写自 html-docx-js-typescript）
 // =========================================================
 
-const CONTENT_TYPES_XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+const CONTENT_TYPES_XML = (chunks) => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
     + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
     + '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" />\n'
     + '  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>\n'
-    + '  <Override PartName="/word/afchunk.mht" ContentType="message/rfc822"/>\n'
+    + chunks.map((_, i) => `  <Override PartName="/word/afchunk${i || ''}.mht" ContentType="message/rfc822"/>\n`).join('')
     + '</Types>\n';
 
 const RELS_XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -156,13 +339,15 @@ const RELS_XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
     + '  <Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="/word/document.xml" Id="R09c83fafc067488e" />\n'
     + '</Relationships>\n';
 
-const DOCUMENT_XML_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+// 每个 HTML 段一个 aFChunk 关系；原生化段落里的外链逐条生成 hyperlink 关系
+const DOCUMENT_XML_RELS = (chunks, links) => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
     + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
-    + '  <Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk" Target="/word/afchunk.mht" Id="htmlChunk" />\n'
+    + chunks.map((_, i) => `  <Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk" Target="/word/afchunk${i || ''}.mht" Id="chunk${i || ''}" />\n`).join('')
+    + links.map((href, i) => `  <Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escXml(href)}" TargetMode="External" Id="hlink${i}" />\n`).join('')
     + '</Relationships>\n';
 
 // 页面骨架（Letter 纵向 + 默认页边距；用户可在 Word 中随时修改）
-function buildDocumentXml() {
+function buildDocumentXml(bodyXml) {
     const m = { top: 1440, right: 1440, bottom: 1440, left: 1440, header: 720, footer: 720, gutter: 0 };
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document
@@ -176,7 +361,7 @@ function buildDocumentXml() {
   xmlns:v="urn:schemas-microsoft-com:vml"
   xmlns:w10="urn:schemas-microsoft-com:office:word">
   <w:body>
-    <w:altChunk r:id="htmlChunk" />
+${bodyXml}
     <w:sectPr>
       <w:pgSz w:w="12240" w:h="15840" w:orient="portrait" />
       <w:pgMar w:top="${m.top}"
@@ -238,15 +423,28 @@ function buildMhtDocument(html) {
         + `------=mhtDocumentPart--\r\n`;
 }
 
-/** HTML 字符串 → base64 编码的 .docx（供 save_file_base64 直接写盘）。 */
-export async function htmlToDocxBase64(html) {
+/**
+ * 拆分结果 → base64 编码的 .docx（供 save_file_base64 直接写盘）。
+ * HTML 段各自打包成独立 MHT（一个 aFChunk 一个文件），与原生 OOXML 段
+ * 按原顺序在 document.xml 里交错。
+ */
+export async function htmlToDocxBase64(segments, links = [], title = '') {
+    const htmlSegs = segments.filter(s => s.kind === 'html');
     const zip = new JSZip();
-    zip.file('[Content_Types].xml', CONTENT_TYPES_XML);
+    zip.file('[Content_Types].xml', CONTENT_TYPES_XML(htmlSegs));
     zip.folder('_rels').file('.rels', RELS_XML);
     const word = zip.folder('word');
-    word.file('document.xml', buildDocumentXml());
-    word.file('afchunk.mht', buildMhtDocument(html));
-    word.folder('_rels').file('document.xml.rels', DOCUMENT_XML_RELS);
+    const bodyParts = [];
+    let ci = 0;
+    for (const seg of segments) {
+        if (seg.kind !== 'html') { bodyParts.push(seg.xml); continue; }
+        const fname = ci === 0 ? 'afchunk.mht' : `afchunk${ci}.mht`;
+        bodyParts.push(`<w:altChunk r:id="chunk${ci || ''}" />`);
+        word.file(fname, buildMhtDocument(buildWordHtml(seg.html, title)));
+        ci++;
+    }
+    word.file('document.xml', buildDocumentXml(bodyParts.join('\n')));
+    word.folder('_rels').file('document.xml.rels', DOCUMENT_XML_RELS(htmlSegs, links));
     const buf = await zip.generateAsync({ type: 'arraybuffer' });
     let binary = '';
     const bytes = new Uint8Array(buf);
@@ -257,7 +455,7 @@ export async function htmlToDocxBase64(html) {
     return btoa(binary);
 }
 
-export function buildWordHtml(bodyHtml, title) {
+function buildWordHtml(bodyHtml, title) {
     const esc = (s) => String(s || '').replace(/[<>&"]/g, c => (
         { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]
     ));
