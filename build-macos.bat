@@ -6,7 +6,7 @@ title Markdown Looker - 构建 macOS 版本
 cd /d "%~dp0"
 
 echo ===================================================
-echo 正在触发 GitHub Actions 构建 macOS 版本...
+echo 构建 macOS 版本并上传到 GitHub Release
 echo ===================================================
 echo.
 
@@ -27,6 +27,35 @@ if "!REPO!"=="" (
     goto :END
 )
 echo 仓库: !REPO!
+
+:: 输入发行版标签
+set "TAG="
+set /p "TAG=请输入发行版标签（如 v2.1.0）: "
+if "!TAG!"=="" (
+    echo [错误] 标签不能为空。
+    goto :END
+)
+
+:: 校验发行版是否存在
+gh release view !TAG! --repo !REPO! >nul 2>nul
+if errorlevel 1 (
+    echo [错误] 发行版 !TAG! 不存在。请先用 upload.py 创建发行版。
+    goto :END
+)
+
+:: 检查是否已有 .dmg 资产，覆盖前需确认
+set "HAS_DMG="
+for /f "delims=" %%i in ('gh release view !TAG! --repo !REPO! --json assets --jq ".assets[].name" 2^>nul') do (
+    set "ASSET_NAME=%%i"
+    if /i "!ASSET_NAME:~-4!"==".dmg" set "HAS_DMG=1"
+)
+if defined HAS_DMG (
+    choice /c YN /n /m "发行版 !TAG! 已存在 .dmg 资产，是否覆盖？[Y/N] "
+    if errorlevel 2 (
+        echo [信息] 已取消。
+        goto :END
+    )
+)
 
 :: 触发 workflow
 echo [信息] 触发 Build macOS workflow...
@@ -52,6 +81,7 @@ if "!RUN_ID!"=="" (
     goto :END
 )
 echo 运行 ID: !RUN_ID!
+set "RUN_URL=https://github.com/!REPO!/actions/runs/!RUN_ID!"
 
 :: 等待完成
 echo [信息] 等待构建完成（按 Ctrl+C 可中断）...
@@ -61,22 +91,42 @@ if errorlevel 1 (
     goto :END
 )
 
-:: 构建成功，生成链接并打开浏览器
-set "RUN_URL=https://github.com/!REPO!/actions/runs/!RUN_ID!"
+:: 下载构建产物
+set "DL_DIR=%TEMP%\md-looker-macos-!RANDOM!!RANDOM!"
+echo [信息] 下载构建产物...
+gh run download !RUN_ID! --repo !REPO! -n markdown-looker-macos-adhoc -D "!DL_DIR!"
+if errorlevel 1 (
+    echo [错误] 产物下载失败。请到 !RUN_URL! 手动下载。
+    goto :CLEANUP
+)
+
+:: 定位 .dmg 文件
+set "DMG="
+for /r "!DL_DIR!" %%f in (*.dmg) do set "DMG=%%f"
+if "!DMG!"=="" (
+    echo [错误] 下载内容中未找到 .dmg 文件。
+    goto :CLEANUP
+)
+echo [信息] 产物: !DMG!
+
+:: 上传到发行版
+echo [信息] 上传到发行版 !TAG!...
+gh release upload !TAG! "!DMG!" --repo !REPO! --clobber
+if errorlevel 1 (
+    echo [错误] 上传失败。可手动执行:
+    echo   gh release upload !TAG! "!DMG!" --clobber
+    goto :CLEANUP
+)
 
 echo.
 echo ===================================================
-echo [成功] 构建已完成！
+echo [成功] 已上传到发行版 !TAG!
 echo ===================================================
-echo 构建链接: !RUN_URL!
-echo.
-echo [信息] 正在自动打开浏览器...
-start "" "!RUN_URL!"
-
-echo.
-echo 👉 请在弹出的网页中向下滚动到底部的「Artifacts」区域。
-echo 👉 点击 `markdown-looker-macos-adhoc` 下载压缩包，解压后即可获得 .dmg 文件。
+echo 发行版链接: https://github.com/!REPO!/releases/tag/!TAG!
 echo 首次打开提示「无法验证开发者」时，按 README 的「macOS 首次打开」放行。
+
+:CLEANUP
+if defined DL_DIR if exist "!DL_DIR!" rmdir /s /q "!DL_DIR!"
 
 :END
 echo.
