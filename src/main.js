@@ -1102,6 +1102,17 @@ let activeTabId = null;
 let tabCounter = 0;
 
 function createTab(name, content = "", path = null) {
+    // 同一文件已打开时跳转到对应标签，不重复打开（Windows 路径不区分大小写）
+    if (path) {
+        const ci = navigator.userAgent.includes('Windows');
+        const eq = t => ci ? t.path.toLowerCase() === path.toLowerCase() : t.path === path;
+        const existing = tabs.find(t => t.path && eq(t));
+        if (existing) {
+            log.info('file', `文件已打开，切换到标签: ${path}`);
+            switchTab(existing.id);
+            return existing;
+        }
+    }
     tabCounter++;
     const id = "tab_" + Date.now() + "_" + tabCounter;
     tabs.push({ id, name, content, path, isDirty: false });
