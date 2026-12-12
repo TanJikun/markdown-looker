@@ -28,11 +28,11 @@ import { log } from './core/logger.js';
 // var() 全部解析为浅色，而不用碰 documentElement 的类（避免实时预览闪烁）。
 const LIGHT_VARS = [
     '--bg:#ffffff', '--panel:#ffffff', '--border:#454C54', '--text:#1f2328',
-    '--muted:#656d76', '--accent:#0969da', '--tab-bg:#ffffff',
+    '--muted:#656d76', '--accent:#1f2328', '--tab-bg:#ffffff',
     '--tab-active-bg:#ffffff', '--hover-bg:#f6f8fa', '--scroll-track:#ffffff',
     '--scroll-thumb:#d0d7de', '--table-header-bg:#ffffff',
     '--table-odd-bg:transparent', '--table-even-bg:transparent',
-    '--code-bg:#f6f8fa', '--search-flash-bg:rgba(9, 105, 218, 0.25)',
+    '--code-bg:#f6f8fa', '--search-flash-bg:rgba(31, 35, 40, 0.2)',
 ].join(';')
     // #output 自身不设 color，正文色从 body（深色变量）继承而来，必须在此截断
     + ';color:#1f2328';
