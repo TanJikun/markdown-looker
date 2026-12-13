@@ -101,16 +101,17 @@ impl Default for AppConfig {
     }
 }
 
-/// 可写数据目录：Windows 保持 exe 同目录（既有行为），macOS 用 appDataDir（.app 内只读）。
+/// 可写数据目录：Windows 绿色单 exe 保持 exe 同目录（既有行为）；
+/// macOS/Linux 的安装位置（.app 容器 / AppImage 挂载点 / /usr/bin）只读，用用户数据目录。
 fn writable_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if cfg!(target_os = "macos") {
-        let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-        fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {}", e))?;
-        Ok(dir)
-    } else {
+    if cfg!(target_os = "windows") {
         let exe = env::current_exe().map_err(|e| format!("无法获取程序路径: {}", e))?;
         let dir = exe.parent().ok_or_else(|| "无法获取程序所在目录".to_string())?;
         Ok(dir.to_path_buf())
+    } else {
+        let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {}", e))?;
+        Ok(dir)
     }
 }
 
@@ -511,8 +512,8 @@ pub fn run() {
                 }
             }
 
-            // macOS：.app 容器只读，额外语言的 langs/ 放用户数据目录，启动时确保存在
-            if cfg!(target_os = "macos") {
+            // macOS/Linux：安装位置只读，额外语言的 langs/ 放用户数据目录，启动时确保存在
+            if !cfg!(target_os = "windows") {
                 if let Ok(dir) = app.path().app_data_dir() {
                     if let Err(e) = fs::create_dir_all(dir.join("langs")) {
                         eprintln!("[grammar] 创建 langs 目录失败: {}", e);
