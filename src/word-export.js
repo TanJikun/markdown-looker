@@ -2,7 +2,8 @@
 //
 // 打包采用 altChunk 方案（打包逻辑改写自 html-docx-js-typescript，MIT，
 // (c) 2020 caiyexiang / (c) 2014 Evidence Prime）：把 HTML 打成 MHT 塞进 .docx，
-// Word 打开时自行渲染嵌入的 HTML，内容可编辑、纸张/页边距可在 Word 里改。
+// Word 打开时自行渲染嵌入的 HTML，内容可编辑；纸张/方向/页边距由导出窗口
+// 传入（buildDocumentXml 的 page 参数），在 Word 里也仍可修改。
 // 实测 Word 的 HTML 导入滤镜不解析 OMML/MathML（altChunk 与 .htm 均只显示文本），
 // 公式不能混在 HTML 里：document.xml 用多 altChunk 与原生段落交错组装
 // （见 splitWordDocument），公式段落以原生 OOXML 呈现。
@@ -86,26 +87,48 @@ function fixShikiColors(root) {
 // 2. 公式转原生 OMML / Mermaid 转透明 PNG
 // =========================================================
 
-async function rasterizeToImg(el, scale) {
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
+async function rasterizeToImg(el, scale, targetW) {
+    // 原始尺寸优先取 SVG viewBox（getBoundingClientRect 会被容器里的
+    // max-width:100% 预先压缩、测不出超限；offsetWidth 对 SVG 又不可靠），
+    // 非 SVG 元素（公式回退等）用渲染矩形兜底
+    const vb = el.viewBox?.baseVal;
+    const rect = el.getBoundingClientRect();
+    const w = vb?.width || rect.width;
+    const h = vb?.height || rect.height;
     // 不垫底色：透明底 PNG，页面任何背景色上都干净
     const canvas = await domToCanvas(el, { scale });
     const img = document.createElement('img');
     img.src = canvas.toDataURL('image/png');
     // PNG 是 scale 倍图，按原始尺寸回写。用 width/height 属性而非 style——
-    // 后续 inlineComputedStyles 会整体覆写 style，属性不会被抹掉
-    if (w) img.width = w;
-    if (h) img.height = h;
+    // 后续 inlineComputedStyles 会整体覆写 style，属性不会被抹掉。
+    // 传 targetW 时仅当宽度超限才等比缩小到 targetW（Mermaid 导出：超宽流程图
+    // 缩至页面内容区宽度，不超限保持原尺寸、不放大）
+    if (targetW && w > targetW) {
+        img.width = Math.round(targetW);
+        img.height = Math.round(h * targetW / w);
+    } else {
+        if (w) img.width = Math.round(w);
+        if (h) img.height = Math.round(h);
+    }
     el.replaceWith(img);
 }
 
-// Word 打开 altChunk 文档时不渲染 inline SVG，Mermaid 图转成透明背景 PNG 内嵌
-async function rasterizeMermaidForWord(root) {
-    for (const svg of [...root.querySelectorAll('.mermaid-wrapper svg')]) {
+// Word 打开 altChunk 文档时不渲染 inline SVG，Mermaid 图转成透明背景 PNG 内嵌。
+// contentWpx 为页面内容区宽度（px）：超宽流程图等比缩至该宽度，不超限保持原尺寸。
+// 预览用的 wrapper（flex 居中 + 外框）替换为无样式的 word-mermaid-block 标记块，
+// splitWordDocument 据此输出 Word 原生浮动图：上下型环绕（文字只在图片上下、
+// 图片可在 Word 中直接拖动）、相对页边距水平居中、无边框。
+async function rasterizeMermaidForWord(root, contentWpx) {
+    for (const wrapper of [...root.querySelectorAll('.mermaid-wrapper')]) {
+        const svg = wrapper.querySelector('svg');
+        if (!svg) continue;
         try {
             svg.style.setProperty('background-color', 'transparent');
-            await rasterizeToImg(svg, 2);
+            const holder = document.createElement('div');
+            holder.className = 'word-mermaid-block';
+            wrapper.replaceWith(holder);
+            holder.appendChild(svg);
+            await rasterizeToImg(svg, 2, contentWpx);
         } catch (e) {
             log.warn('export', `Mermaid 转 PNG 失败，保留 SVG: ${e.message}`);
         }
@@ -207,17 +230,24 @@ async function convertKatexForWord(root) {
  * 对 cleanPreviewForExport 产出的 clone 完成 Word 导出前的全部 DOM 处理
  * （原地修改并返回同一节点）。必须在 rerenderMermaidForTheme('light') 与
  * inlineAssetImages 之后、序列化之前调用。
+ * @param {object} [opts] opts.contentWpx：页面内容区宽度（px）。传入时按该
+ *   宽度排版（覆盖 #output 的预览居中约束），超宽的 Mermaid 图等比缩至该宽度；
+ *   不传则保持原样（兼容旧调用）。
  */
-export async function prepareWordClone(clone) {
+export async function prepareWordClone(clone, opts = {}) {
+    const { contentWpx } = opts;
     const sandbox = document.createElement('div');
-    sandbox.style.cssText = `position:absolute;left:-10000px;top:0;${LIGHT_VARS}`;
+    sandbox.style.cssText = `position:absolute;left:-10000px;top:0;${LIGHT_VARS}`
+        + (contentWpx ? `;width:${contentWpx}px` : '');
     document.body.appendChild(sandbox);
     sandbox.appendChild(clone);
+    // #output 的 max-width:980px 是预览约束，导出时版心宽度 = 页面内容区宽度
+    if (contentWpx) clone.style.maxWidth = 'none';
 
     try {
         fixShikiColors(clone);
         await convertKatexForWord(clone);
-        await rasterizeMermaidForWord(clone);
+        await rasterizeMermaidForWord(clone, contentWpx);
         inlineComputedStyles(clone);
     } finally {
         sandbox.remove();
@@ -246,10 +276,12 @@ const withRpr = (runs, rpr) => (rpr ? runs.replace(/<w:r>(?!<w:rPr>)/g, `<w:r><w
 const wPara = (runs, pPr = '') => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${runs}</w:p>`;
 
 // OOXML 嵌图：图片部件由 ctx.images 收集（打包层生成 media/ 与关系），
-// run 里只留 w:drawing 引用。公式 PNG 回退与普通图片共用此路径。
+// run 里只留 w:drawing 引用。anchor=true 时输出浮动图（wp:anchor + 上下型
+// 环绕：文字只在图片上下、Word 中可拖动；相对页边距水平居中），供 Mermaid
+// 流程图使用；默认内联图（wp:inline），供公式 PNG 回退与表格/列表内图片使用。
 const EMU_PER_PX = 9525;
 
-function imgToDrawing(img, ctx) {
+function imgToDrawing(img, ctx, anchor = false) {
     const m = (img.getAttribute('src') || '').match(/^data:image\/(png|jpeg|gif|webp);base64,(.+)$/);
     if (!m) {
         log.warn('export', '原生段落中的图片非内嵌 PNG/JPEG/GIF/WebP，已降级为替代文本');
@@ -261,14 +293,26 @@ function imgToDrawing(img, ctx) {
     const cx = Math.round(w * EMU_PER_PX);
     const cy = Math.round(h * EMU_PER_PX);
     const id = i + 1;
-    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">`
-        + `<wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}"/>`
-        + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">`
+    const graphic = `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">`
         + `<pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="Picture ${id}"/><pic:cNvPicPr/></pic:nvPicPr>`
         + `<pic:blipFill><a:blip r:embed="rimg${i}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
         + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`
         + `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>`
-        + `</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+        + `</a:graphicData></a:graphic>`;
+    if (!anchor) {
+        return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">`
+            + `<wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}"/>`
+            + graphic + `</wp:inline></w:drawing></w:r>`;
+    }
+    // CT_Anchor 子元素顺序：simplePos → positionH → positionV → extent → wrap → docPr → graphic
+    return `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300"`
+        + ` simplePos="0" relativeHeight="251658240" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
+        + `<wp:simplePos x="0" y="0"/>`
+        + `<wp:positionH relativeFrom="margin"><wp:align>center</wp:align></wp:positionH>`
+        + `<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>`
+        + `<wp:extent cx="${cx}" cy="${cy}"/><wp:wrapTopAndBottom/>`
+        + `<wp:docPr id="${id}" name="Picture ${id}"/>`
+        + graphic + `</wp:anchor></w:drawing></w:r>`;
 }
 
 // 行内流 → OOXML runs 序列。块内 .katex 均已通过预转换（__wordOmml 存在）；
@@ -302,13 +346,13 @@ function inlineToOoxml(node, ctx) {
 
 // 表格 → w:tbl。单元格转单个段落（marked 输出的单元格是纯行内流）；
 // 罕见的块级子元素被 inlineToOoxml 扁平化为文本，内容不丢。列宽均分
-// Letter 可用宽度（9360 twips），对齐取 align 属性 / 固化 style。
+// 内容区宽度（twips），对齐取 align 属性 / 固化 style。
 const TBL_BORDER_COLOR = 'D0D7DE';
 
 function tableToOoxml(table, ctx) {
     const rows = [...table.rows];
     const cols = Math.max(1, ...rows.map(r => r.cells.length));
-    const colW = Math.floor(9360 / cols);
+    const colW = Math.floor((ctx.page?.contentWtw || 9360) / cols);
     const border = (t) => `<w:${t} w:val="single" w:sz="4" w:space="0" w:color="${TBL_BORDER_COLOR}"/>`;
     const tblPr = `<w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>`
         + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(border).join('')
@@ -418,9 +462,10 @@ function blockToOoxml(block, ctx) {
  * p/标题块内公式全部转换成功才原生化；表格/列表/引用块整体原生化，块内失败
  * 公式已回退 PNG，按单元格/条目粒度嵌入 w:drawing，不再整块回退。
  * links/images 为原生化段落收集的外链与图片（打包层生成关系与 media 部件）。
+ * page：页面参数（contentWtw = 内容区宽度 twips，供表格列宽使用），可省略。
  */
-export function splitWordDocument(root) {
-    const ctx = { linkHrefs: [], images: [] };
+export function splitWordDocument(root, page = {}) {
+    const ctx = { linkHrefs: [], images: [], page };
     const segments = [];
     let htmlBuf = [];
     const flush = () => {
@@ -430,6 +475,17 @@ export function splitWordDocument(root) {
         }
     };
     for (const block of [...root.children]) {
+        // Mermaid 流程图块（rasterizeMermaidForWord 的标记块）：输出 Word 原生
+        // 浮动图段——上下型环绕可拖动、水平居中、无边框。截图失败（无 img、
+        // 仅剩 SVG）时按普通 HTML 块兜底，行为与旧版一致。
+        if (block.classList.contains('word-mermaid-block')) {
+            const img = block.querySelector('img');
+            if (img) {
+                flush();
+                segments.push({ kind: 'ooxml', xml: wPara(imgToDrawing(img, ctx, true)) });
+                continue;
+            }
+        }
         const katexs = block.querySelectorAll('.katex');
         let native = false;
         if (block.classList.contains('katex-display')) {
@@ -475,9 +531,16 @@ const DOCUMENT_XML_RELS = (chunks, links, images) => '<?xml version="1.0" encodi
     + images.map((im, i) => `  <Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${i}.${im.ext}" Id="rimg${i}" />\n`).join('')
     + '</Relationships>\n';
 
-// 页面骨架（Letter 纵向 + 默认页边距；用户可在 Word 中随时修改）
-function buildDocumentXml(bodyXml) {
-    const m = { top: 1440, right: 1440, bottom: 1440, left: 1440, header: 720, footer: 720, gutter: 0 };
+// 页面骨架。page 由导出窗口按用户选择换算成 twips 传入：
+// pgSz: { w, h, orient }（纸张尺寸与方向），margins: { top, right, bottom, left }
+// （四边页边距；header/footer/gutter 固定值）。缺省 Letter 纵向 + 1 英寸边距。
+function buildDocumentXml(bodyXml, page = {}) {
+    const { w = 12240, h = 15840, orient = 'portrait' } = page.pgSz || {};
+    const m = {
+        header: 720, footer: 720, gutter: 0,
+        top: 1440, right: 1440, bottom: 1440, left: 1440,
+        ...page.margins,
+    };
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document
   xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -485,14 +548,14 @@ function buildDocumentXml(bodyXml) {
   xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
   xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
   xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
-  xmlns:pic="http://schemas.openxmlformats.org/drawingml/picture"
+  xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
   xmlns:o="urn:schemas-microsoft-com:office:office"
   xmlns:v="urn:schemas-microsoft-com:vml"
   xmlns:w10="urn:schemas-microsoft-com:office:word">
   <w:body>
 ${bodyXml}
     <w:sectPr>
-      <w:pgSz w:w="12240" w:h="15840" w:orient="portrait" />
+      <w:pgSz w:w="${w}" w:h="${h}" w:orient="${orient}" />
       <w:pgMar w:top="${m.top}"
                w:right="${m.right}"
                w:bottom="${m.bottom}"
@@ -556,8 +619,9 @@ function buildMhtDocument(html) {
  * 拆分结果 → base64 编码的 .docx（供 save_file_base64 直接写盘）。
  * HTML 段各自打包成独立 MHT（一个 aFChunk 一个文件），与原生 OOXML 段
  * 按原顺序在 document.xml 里交错；原生段收集的图片写入 word/media/。
+ * page：页面参数，透传 buildDocumentXml（纸张/方向/页边距），可省略。
  */
-export async function htmlToDocxBase64(segments, links = [], title = '', images = []) {
+export async function htmlToDocxBase64(segments, links = [], title = '', images = [], page = {}) {
     const htmlSegs = segments.filter(s => s.kind === 'html');
     const zip = new JSZip();
     zip.file('[Content_Types].xml', CONTENT_TYPES_XML(htmlSegs, images));
@@ -574,7 +638,7 @@ export async function htmlToDocxBase64(segments, links = [], title = '', images 
         word.file(fname, buildMhtDocument(buildWordHtml(seg.html, title)));
         ci++;
     }
-    word.file('document.xml', buildDocumentXml(bodyParts.join('\n')));
+    word.file('document.xml', buildDocumentXml(bodyParts.join('\n'), page));
     word.folder('_rels').file('document.xml.rels', DOCUMENT_XML_RELS(htmlSegs, links, images));
     const buf = await zip.generateAsync({ type: 'arraybuffer' });
     let binary = '';
