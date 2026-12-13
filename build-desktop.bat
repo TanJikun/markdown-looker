@@ -108,26 +108,39 @@ if errorlevel 1 (
     goto :END
 )
 
-:: 下载构建产物
+:: 下载构建产物（Ghost Downloader 多线程下载，比 gh 直连快）
 set "DL_DIR=%TEMP%\md-looker-desktop-!RANDOM!!RANDOM!"
+set "GHD="
+where ghd >nul 2>nul && set "GHD=ghd"
+if not defined GHD if exist "D:\software\Ghost Downloader\bin\ghd.exe" set "GHD=D:\software\Ghost Downloader\bin\ghd.exe"
+if not defined GHD (
+    echo [错误] 未找到 ghd（Ghost Downloader 命令行工具），无法下载产物。
+    goto :CLEANUP
+)
+set "GH_TOKEN="
+for /f "delims=" %%i in ('gh auth token 2^>nul') do set "GH_TOKEN=%%i"
+if not defined GH_TOKEN (
+    echo [错误] 无法获取 gh 登录令牌，请先 gh auth login。
+    goto :CLEANUP
+)
 set "FILES="
 if not "!PLAT!"=="linux" (
     echo [信息] 下载 macOS 产物...
-    gh run download !RUN_ID! --repo !REPO! -n markdown-looker-macos-adhoc -D "!DL_DIR!\macos"
+    call :DOWNLOAD_ARTIFACT markdown-looker-macos-adhoc "!DL_DIR!\macos"
     if errorlevel 1 (
         echo [错误] macOS 产物下载失败。请到 !RUN_URL! 手动下载。
         goto :CLEANUP
     )
-    for /r "!DL_DIR!\macos" %%f in (*.dmg) do set "FILES=!FILES! "%%f""
+    for /r "%DL_DIR%\macos" %%f in (*.dmg) do set "FILES=!FILES! "%%f""
 )
 if not "!PLAT!"=="macos" (
     echo [信息] 下载 Linux 产物...
-    gh run download !RUN_ID! --repo !REPO! -n markdown-looker-linux -D "!DL_DIR!\linux"
+    call :DOWNLOAD_ARTIFACT markdown-looker-linux "!DL_DIR!\linux"
     if errorlevel 1 (
         echo [错误] Linux 产物下载失败。请到 !RUN_URL! 手动下载。
         goto :CLEANUP
     )
-    for /r "!DL_DIR!\linux" %%f in (*.AppImage) do set "FILES=!FILES! "%%f""
+    for /r "%DL_DIR%\linux" %%f in (*.AppImage) do set "FILES=!FILES! "%%f""
 )
 
 if not defined FILES (
@@ -162,3 +175,42 @@ echo.
 echo 按 Enter 键退出...
 pause >nul
 exit /b
+
+:: 用 Ghost Downloader 下载 workflow artifact 并解压: %1=artifact 名  %2=输出目录
+:DOWNLOAD_ARTIFACT
+set "ART_NAME=%~1"
+set "ART_DIR=%~2"
+set "ART_URL="
+set "ADD_JSON="
+set "ART_TID="
+if not exist "!ART_DIR!" mkdir "!ART_DIR!"
+for /f "delims=" %%i in ('gh api repos/!REPO!/actions/runs/!RUN_ID!/artifacts --jq ".artifacts[] | select(.name==\"!ART_NAME!\") | .archive_download_url" 2^>nul') do set "ART_URL=%%i"
+if not defined ART_URL (
+    echo [错误] 未找到产物 !ART_NAME! 的下载地址。
+    exit /b 1
+)
+"!GHD!" add "!ART_URL!" --name "!ART_NAME!.zip" -o "!ART_DIR!" -H "Authorization: Bearer !GH_TOKEN!" > "!ART_DIR!\add.json" 2>nul
+set /p ADD_JSON=<"!ART_DIR!\add.json"
+del "!ART_DIR!\add.json" 2>nul
+set "ART_TID=!ADD_JSON:*tsk_=tsk_!"
+set "ART_TID=!ART_TID:~0,36!"
+if not "!ART_TID:~0,4!"=="tsk_" (
+    echo [错误] ghd 添加下载任务失败:!ADD_JSON!
+    exit /b 1
+)
+"!GHD!" wait !ART_TID!
+if errorlevel 1 (
+    echo [错误] ghd 下载失败，任务 !ART_TID!。
+    exit /b 1
+)
+if not exist "!ART_DIR!\!ART_NAME!.zip" (
+    echo [错误] 下载完成但未找到产物文件。
+    exit /b 1
+)
+tar -xf "!ART_DIR!\!ART_NAME!.zip" -C "!ART_DIR!"
+if errorlevel 1 (
+    echo [错误] 产物解压失败。
+    exit /b 1
+)
+del "!ART_DIR!\!ART_NAME!.zip"
+exit /b 0
