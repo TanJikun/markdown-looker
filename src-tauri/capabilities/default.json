@@ -6,6 +6,7 @@
     "main",
     "settings",
     "pdf-export",
+    "word-export",
     "editor-*"
   ],
   "permissions": [

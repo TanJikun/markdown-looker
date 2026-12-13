@@ -5,6 +5,14 @@
 // CSS 参考像素：1mm = 96/25.4 px
 export const MM_TO_PX = 96 / 25.4;
 
+/**
+ * mm → OOXML twips（1/20 pt；1 英寸 = 1440 twips = 25.4mm），四舍五入取整。
+ * Word 导出的页面尺寸与页边距用。
+ */
+export function mmToTwips(mm) {
+    return Math.round(mm * 1440 / 25.4);
+}
+
 export const PAGE_SIZES = {
     a3: { w: 297, h: 420 },
     a4: { w: 210, h: 297 },

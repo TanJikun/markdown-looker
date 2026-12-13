@@ -219,8 +219,10 @@ body {
 }
 
 /* ---------- 离屏渲染区 ---------- */
-/* 放到视口外，不参与交互；截图由 modern-screenshot 直接对节点完成，与位置无关 */
-#pdf-capture-host {
+/* 放到视口外，不参与交互；截图由 modern-screenshot 直接对节点完成，与位置无关。
+   #word-sandbox-host 为 Word 导出窗口的同一角色容器（排版后按块切分打包） */
+#pdf-capture-host,
+#word-sandbox-host {
     position: absolute;
     left: -20000px;
     top: 0;

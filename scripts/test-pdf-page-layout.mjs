@@ -5,6 +5,7 @@ import {
     resolvePageSize,
     computePageBoxes,
     computePageCount,
+    mmToTwips,
 } from '../src/pdf/page-layout.js';
 
 let failed = 0;
@@ -54,6 +55,13 @@ assert(computePageCount(1001, 1000) === 2, '超出 1px 进位为 2 页');
 assert(computePageCount(2500, 1000) === 3, '2.5 页进位为 3 页');
 assert(computePageCount(999.999999, 1000) === 1, '浮点误差容差不进位');
 assert(computePageCount(500, 0) === 1, '页高异常时退化为 1 页');
+
+console.log('[4] mm → twips（Word 页面参数）');
+assert(mmToTwips(25.4) === 1440, '1 英寸 = 1440 twips');
+assert(mmToTwips(0) === 0, '零边距为 0');
+close(mmToTwips(20), 1134, '20mm ≈ 1134 twips（四舍五入）');
+close(mmToTwips(210), 11906, 'A4 宽 210mm = 11906 twips（Word 标准值）');
+close(mmToTwips(297), 16838, 'A4 高 297mm = 16838 twips（Word 标准值）');
 
 if (failed > 0) {
     console.error(`\n${failed} 个断言失败`);

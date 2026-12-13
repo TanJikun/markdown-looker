@@ -9,12 +9,6 @@ import markedFootnote from 'marked-footnote';
 import markedKatex from 'marked-katex-extension';
 import mermaid from 'mermaid';
 
-import {
-    prepareWordClone,
-    splitWordDocument,
-    htmlToDocxBase64,
-} from './word-export.js';
-
 import { scrollSync } from './core/scroll-sync.js';
 import { initContextMenu } from './core/context-menu.js';
 import { annotateSourceLines } from './core/source-lines.js';
@@ -1509,6 +1503,17 @@ async function openPdfExportWindow() {
     log.debug('app', '打开 PDF 导出窗口');
 }
 
+// --- Word 导出窗口（纸张/方向/页边距与 PDF 窗口同一套参数） ---
+async function openWordExportWindow() {
+    if (!isTauri) {
+        alert('导出功能需要在桌面版中使用');
+        return;
+    }
+
+    await openChildWindow('word-export', 'word.html', '导出 Word', 420, 520);
+    log.debug('app', '打开 Word 导出窗口');
+}
+
 // --- 主题应用 / 持久化 ---
 function syncWindowTheme(theme) {
     if (!isTauri) return Promise.resolve();
@@ -2293,53 +2298,28 @@ async function exportCurrentTabAsHtml(theme) {
 
 // ==================== 导出 Word ====================
 // 浅色导出：公式转 OMML 原生公式、Mermaid 转透明 PNG、全部图片尽量内嵌、样式固化（见 word-export.js）。
-async function exportCurrentTabAsWord() {
-    if (!isTauri) {
-        alert('导出功能需要在桌面版中使用');
-        return;
-    }
+// 导出 Word 的内容准备与 docx 打包在 word-export 窗口（src/word.js）中完成，
+// 这里只响应窗口索取：克隆 DOM、按需内嵌图片后回传。
 
-    const tab = tabs.find(t => t.id === activeTabId);
-    if (!tab) return;
-
-    const clone = cleanPreviewForExport();
-    await rerenderMermaidForTheme(clone, 'light');
-    await inlineAssetImages(clone, true);
-    await prepareWordClone(clone);
-    clone.removeAttribute('id');
-
-    const baseName = (tab.name || '未命名.md')
-        .replace(/\.(md|markdown|mdx|txt)$/i, '');
-    const { segments, links, images } = splitWordDocument(clone);
-
-    try {
-        const path = await invoke('save_word_dialog', {
-            defaultName: `${baseName}.docx`,
-        });
-        if (!path) return;
-        await invoke('save_file_base64', { path, data: await htmlToDocxBase64(segments, links, baseName, images) });
-        log.info('export', `导出 Word: ${path}`);
-    } catch (e) {
-        log.error('export', `导出 Word 失败: ${e}`);
-        alert('导出失败: ' + String(e));
-    }
-}
-
-// PDF 导出窗口索取当前预览内容：克隆 DOM、内嵌本地图片后回传
+// PDF / Word 导出窗口索取当前预览内容：克隆 DOM、内嵌本地图片后回传。
+// Word（payload.src === 'word'）连远程 http 图片也内嵌——Word 打开 altChunk
+// 文档时外链图片大概率不显示。
 if (isTauri) {
     listen('pdf-export:request-content', async (event) => {
         try {
             const tab = tabs.find(t => t.id === activeTabId);
             if (!tab) throw new Error('没有活动标签页');
 
-            // 导出主题由 PDF 对话框单选决定；缺省跟随当前预览主题
+            const all = event.payload?.src === 'word';
+
+            // 导出主题由请求方指定（Word 固定浅色）；缺省跟随当前预览主题
             const reqTheme = event.payload?.theme === 'dark' || event.payload?.theme === 'light'
                 ? event.payload.theme
                 : resolveTheme(currentTheme);
 
             const clone = cleanPreviewForExport();
             await rerenderMermaidForTheme(clone, reqTheme);
-            await inlineAssetImages(clone);
+            await inlineAssetImages(clone, all);
 
             const baseName = (tab.name || '未命名.md')
                 .replace(/\.(md|markdown|mdx|txt)$/i, '');
@@ -2359,7 +2339,7 @@ document.getElementById('menu-export-pdf')
     ?.addEventListener('click', openPdfExportWindow);
 
 document.getElementById('menu-export-word')
-    ?.addEventListener('click', () => exportCurrentTabAsWord());
+    ?.addEventListener('click', openWordExportWindow);
 
 document.getElementById('menu-export-html-dark')
     ?.addEventListener('click', () => exportCurrentTabAsHtml('dark'));
