@@ -103,7 +103,7 @@
 markdown-looker/
 ├── .github/
 │   └── workflows/
-│       └── build-macos.yml       # macOS 云端构建（Ad-hoc 签名 Universal dmg）
+│       └── build-desktop.yml     # macOS / Linux 云端构建（Ad-hoc 签名 Universal dmg / AppImage）
 ├── src/                          # 前端源码目录
 │   ├── core/                     # 核心逻辑
 │   │   ├── scroll-sync.js        # 双向滚动同步核心算法
@@ -130,7 +130,8 @@ markdown-looker/
 │   │   └── default.json          # 窗口权限（关闭、主题等）
 │   ├── Cargo.toml                # Rust 依赖配置
 │   ├── tauri.conf.json           # Tauri 基础配置（Windows 裸 exe）
-│   └── tauri.macos.conf.json     # macOS 平台覆盖（bundle + Ad-hoc 签名 + 文件关联）
+│   ├── tauri.macos.conf.json     # macOS 平台覆盖（bundle + Ad-hoc 签名 + 文件关联）
+│   └── tauri.linux.conf.json     # Linux 平台覆盖（bundle + AppImage）
 ├── scripts/
 │   └── sync-version.mjs          # 版本号同步脚本
 ├── index.html                    # 主页面 HTML 骨架
@@ -138,7 +139,7 @@ markdown-looker/
 ├── package.json                  # 前端依赖与脚本
 ├── vite.config.js                # Vite 配置
 ├── build.bat                     # Windows 本地一键编译（裸 exe）
-└── build-macos.bat               # macOS：触发云端构建 + 拉取 .dmg
+└── build-desktop.bat             # macOS / Linux：触发云端构建 + 上传产物到 Release
 ```
 
 打包完成后，如果希望启用额外语言高亮，需要在 exe 同级目录创建 `langs/` 文件夹（详见下文「代码高亮与额外语言」）：
@@ -180,18 +181,19 @@ npm run tauri dev
 
 ### 生产环境构建
 
-Windows 与 macOS 的构建入口不同：
+Windows、macOS 与 Linux 的构建入口不同：
 
 - **Windows**：双击根目录 `build.bat`，本地执行 `tauri build` 并复制裸 exe 到 `D:\software\markdown looker`。需全局安装 Tauri CLI（`cargo install tauri-cli` 或 `npm i -g @tauri-apps/cli`），因为 `build.bat` 调用的是 `tauri build` 而非 `npm run tauri build`。
-- **macOS**：双击根目录 `build-macos.bat`，触发 GitHub Actions 的 `build-macos.yml` 云端构建，完成后自动把 **Ad-hoc 签名的 Universal `.dmg`** 拉取到 `D:\software\markdown looker\macOS`。Tauri 无法在 Windows 上交叉编译 macOS 应用，所以必须走云端。
+- **macOS / Linux**：双击根目录 `build-desktop.bat`，选择平台并输入发行版标签，触发 GitHub Actions 的 `build-desktop.yml` 云端构建，完成后自动把产物（macOS 为 **Ad-hoc 签名的 Universal `.dmg`**，Linux 为 **AppImage**）上传到对应 GitHub Release。Tauri 无法在 Windows 上交叉编译 macOS 应用，Linux 也需要 WebKitGTK 工具链，所以走云端。
 
-基础配置 `src-tauri/tauri.conf.json` 中 `bundle.active` 为 `false`，因此 Windows 侧构建产物就是一个裸 exe，不需要 WiX / NSIS 工具链。macOS 侧由 `src-tauri/tauri.macos.conf.json` 覆盖为 `bundle.active: true`，产出 `.app` 与 `.dmg`。
+基础配置 `src-tauri/tauri.conf.json` 中 `bundle.active` 为 `false`，因此 Windows 侧构建产物就是一个裸 exe，不需要 WiX / NSIS 工具链。macOS 侧由 `src-tauri/tauri.macos.conf.json` 覆盖为 `bundle.active: true`，产出 `.app` 与 `.dmg`；Linux 侧由 `src-tauri/tauri.linux.conf.json` 覆盖为 `bundle.active: true`（targets: `appimage`）。
 
 构建产物路径：
 
 ```
 src-tauri/target/release/markdown-looker.exe          # Windows（本地 build.bat）
 src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg   # macOS（云端 CI）
+src-tauri/target/release/bundle/appimage/*.AppImage   # Linux（云端 CI）
 ```
 
 `Cargo.toml` 的 crate 名决定了 exe 文件名，无法包含空格，因此产物名为 `markdown-looker.exe`（连字符）。如需带空格的名字，在复制到目标目录时改名即可。
@@ -206,16 +208,16 @@ src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg   # macOS（云
 
 前置：全局安装 Tauri CLI（`cargo install tauri-cli` 或 `npm i -g @tauri-apps/cli`）。如需修改投放位置，改 `build.bat` 里的 `DEST_DIR` 即可。
 
-## macOS 版本构建（GitHub Actions + Ad-hoc 签名）
+## macOS / Linux 版本构建（GitHub Actions）
 
-Tauri 无法在 Windows 上交叉编译 macOS 应用，macOS 版本通过 GitHub Actions 的 `macos-latest` 运行器构建，产出 **Universal `.dmg`**（同时兼容 Apple Silicon 与 Intel）。
+Tauri 无法在 Windows 上交叉编译 macOS 应用，Linux 也需要 WebKitGTK 等系统依赖，两个平台都通过 GitHub Actions 云端构建：macOS 产出 **Ad-hoc 签名的 Universal `.dmg`**（同时兼容 Apple Silicon 与 Intel），Linux 产出 **AppImage**（免安装单文件，绝大多数发行版可直接运行）。
 
 ### 两个构建入口
 
-| 入口              | 平台    | 行为                                                                                |
-|:----------------- |:------- |:----------------------------------------------------------------------------------- |
-| `build.bat`       | Windows | 本地 `tauri build` → 复制裸 exe 到 `D:\software\markdown looker`                    |
-| `build-macos.bat` | macOS   | 触发 GitHub Actions → 等待完成 → 下载 `.dmg` 到 `D:\software\markdown looker\macOS` |
+| 入口                 | 平台          | 行为                                                                                       |
+|:------------------- |:------------- |:------------------------------------------------------------------------------------------ |
+| `build.bat`          | Windows       | 本地 `tauri build` → 复制裸 exe 到 `D:\software\markdown looker`                           |
+| `build-desktop.bat`  | macOS / Linux | 选择平台 + 输入发行版标签 → 触发 GitHub Actions → 产物自动上传到对应 Release                |
 
 ### 平台配置：tauri.macos.conf.json
 
@@ -233,19 +235,21 @@ Tauri 无法在 Windows 上交叉编译 macOS 应用，macOS 版本通过 GitHub
 
 ### 构建流程
 
-1. 推送代码到 GitHub。
-2. 双击根目录 `build-macos.bat`。脚本会：
-   - 通过 `gh` 触发 `build-macos.yml`；
-   - 等待构建完成；
-   - 下载 `.dmg` artifact；
-   - 复制到 `D:\software\markdown looker\macOS`。
-3. 也可手动在仓库 **Actions → Build macOS (Ad-hoc signed DMG) → Run workflow** 触发，然后重新运行 `build-macos.bat` 或直接到 Actions 页面下载 artifact。
+1. 推送代码到 GitHub，并用 `upload.py` 创建好发行版。
+2. 双击根目录 `build-desktop.bat`。脚本会：
+   - 让你选择构建平台（macOS / Linux / 两者）；
+   - 让你输入目标发行版标签（如 `v2.2.0`），并校验发行版已存在；
+   - 通过 `gh` 触发 `build-desktop.yml`（传入平台参数）；
+   - 等待构建完成后下载产物，用 `gh release upload` 上传到对应发行版（已有同名资产时先确认是否覆盖）。
+3. 也可手动在仓库 **Actions → Build Desktop → Run workflow** 选择平台触发，然后直接到 Actions 页面下载 artifact。
 
 前置：安装 [GitHub CLI](https://cli.github.com/) 并执行 `gh auth login`。
 
+> Linux 用户首次运行 AppImage 若提示缺少 FUSE，执行 `sudo apt install libfuse2`，或改用 `./xxx.AppImage --appimage-extract-and-run` 直接运行。
+
 ### 为什么 CI 里要验证签名
 
-Tauri 在 `signingIdentity` 缺失时会**静默跳过** codesign 阶段，产出的 `.app` 没有 bundle 级密封，在 Apple Silicon 上会被 Gatekeeper 直接报「已损坏」，`xattr` 都无法恢复。`build-macos.yml` 中显式执行 `codesign --verify --strict`，签名不合法时 CI 立即失败，不会把坏包发出去。
+Tauri 在 `signingIdentity` 缺失时会**静默跳过** codesign 阶段，产出的 `.app` 没有 bundle 级密封，在 Apple Silicon 上会被 Gatekeeper 直接报「已损坏」，`xattr` 都无法恢复。`build-desktop.yml` 中显式执行 `codesign --verify --strict`，签名不合法时 CI 立即失败，不会把坏包发出去。
 
 ### macOS 首次打开被拦截的解决方案
 
