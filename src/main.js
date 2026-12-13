@@ -313,7 +313,8 @@ marked.use(
     gfmHeadingId(),
     markedAlert(),
     markedFootnote(),
-    markedKatex({ throwOnError: false }),
+    // nonStandard：$ 定界符不要求前导空格——中文标点（如"小写：$α...$"）后的行内公式才能识别
+    markedKatex({ throwOnError: false, nonStandard: true }),
     { gfm: true, breaks: true }
 );
 
