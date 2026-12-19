@@ -37,6 +37,13 @@ import {
     parseShortcutSequence,
     matchShortcut,
 } from './core/shortcuts.js';
+import {
+    DEFAULT_ACCENT,
+    getAccentColor,
+    normalizeAccentHex,
+    applyAccent,
+    hexToRgbTriplet,
+} from './core/accent.js';
 
 // =========================================================
 // 本地图片路径处理
@@ -142,6 +149,7 @@ function readCachedTheme() {
 }
 
 let currentTheme = readCachedTheme();
+let currentAccent = DEFAULT_ACCENT;
 let initialResolvedTheme = resolveTheme(currentTheme);
 
 document.documentElement.classList.toggle('light', initialResolvedTheme === 'light');
@@ -149,165 +157,173 @@ document.documentElement.classList.toggle('light', initialResolvedTheme === 'lig
 // =========================================================
 // 自定义 Monaco 主题
 // =========================================================
-monaco.editor.defineTheme('markdown-looker-dark', {
-    base: 'vs-dark',
-    inherit: true,
-    rules: [
-        { token: '', foreground: 'e6edf3' },
-    ],
-    colors: {
-        'editor.background': '#0D1117',
-        'editor.foreground': '#e6edf3',
-        'editorCursor.foreground': '#d0d7de',
-        'editor.selectionBackground': '#3D444D',
-        'editor.inactiveSelectionBackground': '#21262d',
-        'editor.selectionHighlightBackground': '#3D444D55',
-        'editor.wordHighlightBackground': '#3D444D55',
-        'editor.wordHighlightStrongBackground': '#3D444D80',
-        'editor.findMatchBackground': '#d0d7de44',
-        'editor.findMatchHighlightBackground': '#d0d7de22',
-        'editor.lineHighlightBackground': '#151B23',
-        'editor.lineHighlightBorder': '#00000000',
-        'editor.rangeHighlightBackground': '#d0d7de14',
+// 强调色变化时重定义主题（同名覆盖），调用处需再 setTheme 刷新
+function defineMonacoThemes(accentId) {
+    const darkAccent = getAccentColor(accentId, 'dark');
+    const lightAccent = getAccentColor(accentId, 'light');
 
-        'editorGutter.background': '#0D1117',
-        'editorLineNumber.foreground': '#484f58',
-        'editorLineNumber.activeForeground': '#8b949e',
-        'editorIndentGuide.background1': '#21262d',
-        'editorIndentGuide.activeBackground1': '#3D444D',
-        'editorWhitespace.foreground': '#3D444D',
-        'editorRuler.foreground': '#3D444D',
+    monaco.editor.defineTheme('markdown-looker-dark', {
+        base: 'vs-dark',
+        inherit: true,
+        rules: [
+            { token: '', foreground: 'e6edf3' },
+        ],
+        colors: {
+            'editor.background': '#0D1117',
+            'editor.foreground': '#e6edf3',
+            'editorCursor.foreground': darkAccent,
+            'editor.selectionBackground': `${darkAccent}55`,
+            'editor.inactiveSelectionBackground': `${darkAccent}22`,
+            'editor.selectionHighlightBackground': `${darkAccent}55`,
+            'editor.wordHighlightBackground': `${darkAccent}55`,
+            'editor.wordHighlightStrongBackground': `${darkAccent}80`,
+            'editor.findMatchBackground': `${darkAccent}44`,
+            'editor.findMatchHighlightBackground': `${darkAccent}22`,
+            'editor.lineHighlightBackground': '#151B23',
+            'editor.lineHighlightBorder': '#00000000',
+            'editor.rangeHighlightBackground': `${darkAccent}14`,
 
-        'scrollbarSlider.background': '#484f58b3',
-        'scrollbarSlider.hoverBackground': '#484f58e6',
-        'scrollbarSlider.activeBackground': '#484f58',
-        'scrollbar.shadow': '#00000000',
+            'editorGutter.background': '#0D1117',
+            'editorLineNumber.foreground': '#484f58',
+            'editorLineNumber.activeForeground': '#8b949e',
+            'editorIndentGuide.background1': '#21262d',
+            'editorIndentGuide.activeBackground1': '#3D444D',
+            'editorWhitespace.foreground': '#3D444D',
+            'editorRuler.foreground': '#3D444D',
 
-        'editorOverviewRuler.border': '#00000000',
-        'editorOverviewRuler.background': '#0D1117',
-        'editorOverviewRuler.currentContentForeground': '#00000000',
-        'editorOverviewRuler.incomingContentForeground': '#00000000',
-        'editorOverviewRuler.commonContentForeground': '#00000000',
+            'scrollbarSlider.background': '#484f58b3',
+            'scrollbarSlider.hoverBackground': '#484f58e6',
+            'scrollbarSlider.activeBackground': '#484f58',
+            'scrollbar.shadow': '#00000000',
 
-        'editorWidget.background': '#0D1117',
-        'editorWidget.border': '#3D444D',
-        'editorWidget.foreground': '#e6edf3',
-        'editorHoverWidget.background': '#0D1117',
-        'editorHoverWidget.border': '#3D444D',
-        'editorHoverWidget.foreground': '#e6edf3',
-        'editorSuggestWidget.background': '#0D1117',
-        'editorSuggestWidget.border': '#3D444D',
-        'editorSuggestWidget.selectedBackground': '#151B23',
-        'editorSuggestWidget.foreground': '#e6edf3',
-        'editorSuggestWidget.highlightForeground': '#d0d7de',
-        'input.background': '#0D1117',
-        'input.border': '#3D444D',
-        'input.foreground': '#e6edf3',
-        'input.placeholderForeground': '#8b949e',
-        'focusBorder': '#3D444D',
-        'menu.background': '#0D1117',
-        'menu.border': '#3D444D',
-        'menu.foreground': '#e6edf3',
-        'menu.selectionBackground': '#151B23',
-        'menu.selectionForeground': '#e6edf3',
-        'menu.separatorBackground': '#3D444D',
-        'list.hoverBackground': '#151B23',
-        'list.activeSelectionBackground': '#151B23',
-        'list.activeSelectionForeground': '#e6edf3',
-        'list.inactiveSelectionBackground': '#0D1117',
+            'editorOverviewRuler.border': '#00000000',
+            'editorOverviewRuler.background': '#0D1117',
+            'editorOverviewRuler.currentContentForeground': '#00000000',
+            'editorOverviewRuler.incomingContentForeground': '#00000000',
+            'editorOverviewRuler.commonContentForeground': '#00000000',
 
-        'editorBracketMatch.background': '#3D444D',
-        'editorBracketMatch.border': '#d0d7de',
+            'editorWidget.background': '#0D1117',
+            'editorWidget.border': '#3D444D',
+            'editorWidget.foreground': '#e6edf3',
+            'editorHoverWidget.background': '#0D1117',
+            'editorHoverWidget.border': '#3D444D',
+            'editorHoverWidget.foreground': '#e6edf3',
+            'editorSuggestWidget.background': '#0D1117',
+            'editorSuggestWidget.border': '#3D444D',
+            'editorSuggestWidget.selectedBackground': '#151B23',
+            'editorSuggestWidget.foreground': '#e6edf3',
+            'editorSuggestWidget.highlightForeground': darkAccent,
+            'input.background': '#0D1117',
+            'input.border': '#3D444D',
+            'input.foreground': '#e6edf3',
+            'input.placeholderForeground': '#8b949e',
+            'focusBorder': '#3D444D',
+            'menu.background': '#0D1117',
+            'menu.border': '#3D444D',
+            'menu.foreground': '#e6edf3',
+            'menu.selectionBackground': '#151B23',
+            'menu.selectionForeground': '#e6edf3',
+            'menu.separatorBackground': '#3D444D',
+            'list.hoverBackground': '#151B23',
+            'list.activeSelectionBackground': '#151B23',
+            'list.activeSelectionForeground': '#e6edf3',
+            'list.inactiveSelectionBackground': '#0D1117',
 
-        'editorLink.activeForeground': '#d0d7de',
-        'textLink.foreground': '#d0d7de',
-        'textLink.activeForeground': '#d0d7de',
+            'editorBracketMatch.background': `${darkAccent}55`,
+            'editorBracketMatch.border': darkAccent,
 
-        'foreground': '#e6edf3',
-        'descriptionForeground': '#8b949e',
-        'errorForeground': '#f85149',
-    }
-});
+            'editorLink.activeForeground': darkAccent,
+            'textLink.foreground': darkAccent,
+            'textLink.activeForeground': darkAccent,
 
-monaco.editor.defineTheme('markdown-looker-light', {
-    base: 'vs',
-    inherit: true,
-    rules: [
-        { token: '', foreground: '1f2328' },
-    ],
-    colors: {
-        'editor.background': '#ffffff',
-        'editor.foreground': '#1f2328',
-        'editorCursor.foreground': '#1f2328',
-        'editor.selectionBackground': '#d8dee4',
-        'editor.inactiveSelectionBackground': '#f6f8fa',
-        'editor.selectionHighlightBackground': '#d8dee488',
-        'editor.wordHighlightBackground': '#d8dee488',
-        'editor.wordHighlightStrongBackground': '#d8dee4aa',
-        'editor.findMatchBackground': '#1f232833',
-        'editor.findMatchHighlightBackground': '#1f232822',
-        'editor.lineHighlightBackground': '#f6f8fa',
-        'editor.lineHighlightBorder': '#00000000',
-        'editor.rangeHighlightBackground': '#1f232814',
+            'foreground': '#e6edf3',
+            'descriptionForeground': '#8b949e',
+            'errorForeground': '#f85149',
+        }
+    });
 
-        'editorGutter.background': '#ffffff',
-        'editorLineNumber.foreground': '#8c959f',
-        'editorLineNumber.activeForeground': '#656d76',
-        'editorIndentGuide.background1': '#d8dee4',
-        'editorIndentGuide.activeBackground1': '#a0a8b0',
-        'editorWhitespace.foreground': '#d0d7de',
-        'editorRuler.foreground': '#d0d7de',
+    monaco.editor.defineTheme('markdown-looker-light', {
+        base: 'vs',
+        inherit: true,
+        rules: [
+            { token: '', foreground: '1f2328' },
+        ],
+        colors: {
+            'editor.background': '#ffffff',
+            'editor.foreground': '#1f2328',
+            'editorCursor.foreground': lightAccent,
+            'editor.selectionBackground': `${lightAccent}40`,
+            'editor.inactiveSelectionBackground': `${lightAccent}1a`,
+            'editor.selectionHighlightBackground': `${lightAccent}88`,
+            'editor.wordHighlightBackground': `${lightAccent}88`,
+            'editor.wordHighlightStrongBackground': `${lightAccent}aa`,
+            'editor.findMatchBackground': `${lightAccent}33`,
+            'editor.findMatchHighlightBackground': `${lightAccent}22`,
+            'editor.lineHighlightBackground': '#f6f8fa',
+            'editor.lineHighlightBorder': '#00000000',
+            'editor.rangeHighlightBackground': `${lightAccent}14`,
 
-        'scrollbarSlider.background': '#d0d7deb3',
-        'scrollbarSlider.hoverBackground': '#d0d7dee6',
-        'scrollbarSlider.activeBackground': '#d0d7de',
-        'scrollbar.shadow': '#00000000',
+            'editorGutter.background': '#ffffff',
+            'editorLineNumber.foreground': '#8c959f',
+            'editorLineNumber.activeForeground': '#656d76',
+            'editorIndentGuide.background1': '#d8dee4',
+            'editorIndentGuide.activeBackground1': '#a0a8b0',
+            'editorWhitespace.foreground': '#d0d7de',
+            'editorRuler.foreground': '#d0d7de',
 
-        'editorOverviewRuler.border': '#00000000',
-        'editorOverviewRuler.background': '#ffffff',
-        'editorOverviewRuler.currentContentForeground': '#00000000',
-        'editorOverviewRuler.incomingContentForeground': '#00000000',
-        'editorOverviewRuler.commonContentForeground': '#00000000',
+            'scrollbarSlider.background': '#d0d7deb3',
+            'scrollbarSlider.hoverBackground': '#d0d7dee6',
+            'scrollbarSlider.activeBackground': '#d0d7de',
+            'scrollbar.shadow': '#00000000',
 
-        'editorWidget.background': '#ffffff',
-        'editorWidget.border': '#d0d7de',
-        'editorWidget.foreground': '#1f2328',
-        'editorHoverWidget.background': '#ffffff',
-        'editorHoverWidget.border': '#d0d7de',
-        'editorHoverWidget.foreground': '#1f2328',
-        'editorSuggestWidget.background': '#ffffff',
-        'editorSuggestWidget.border': '#d0d7de',
-        'editorSuggestWidget.selectedBackground': '#f6f8fa',
-        'editorSuggestWidget.foreground': '#1f2328',
-        'editorSuggestWidget.highlightForeground': '#1f2328',
-        'input.background': '#ffffff',
-        'input.border': '#d0d7de',
-        'input.foreground': '#1f2328',
-        'input.placeholderForeground': '#656d76',
-        'focusBorder': '#d0d7de',
-        'menu.background': '#ffffff',
-        'menu.border': '#d0d7de',
-        'menu.foreground': '#1f2328',
-        'menu.selectionBackground': '#f6f8fa',
-        'menu.selectionForeground': '#1f2328',
-        'menu.separatorBackground': '#d0d7de',
-        'list.hoverBackground': '#f6f8fa',
-        'list.activeSelectionBackground': '#f6f8fa',
-        'list.activeSelectionForeground': '#1f2328',
-        'list.inactiveSelectionBackground': '#ffffff',
+            'editorOverviewRuler.border': '#00000000',
+            'editorOverviewRuler.background': '#ffffff',
+            'editorOverviewRuler.currentContentForeground': '#00000000',
+            'editorOverviewRuler.incomingContentForeground': '#00000000',
+            'editorOverviewRuler.commonContentForeground': '#00000000',
 
-        'editorBracketMatch.background': '#d0d7de',
-        'editorBracketMatch.border': '#1f2328',
+            'editorWidget.background': '#ffffff',
+            'editorWidget.border': '#d0d7de',
+            'editorWidget.foreground': '#1f2328',
+            'editorHoverWidget.background': '#ffffff',
+            'editorHoverWidget.border': '#d0d7de',
+            'editorHoverWidget.foreground': '#1f2328',
+            'editorSuggestWidget.background': '#ffffff',
+            'editorSuggestWidget.border': '#d0d7de',
+            'editorSuggestWidget.selectedBackground': '#f6f8fa',
+            'editorSuggestWidget.foreground': '#1f2328',
+            'editorSuggestWidget.highlightForeground': lightAccent,
+            'input.background': '#ffffff',
+            'input.border': '#d0d7de',
+            'input.foreground': '#1f2328',
+            'input.placeholderForeground': '#656d76',
+            'focusBorder': '#d0d7de',
+            'menu.background': '#ffffff',
+            'menu.border': '#d0d7de',
+            'menu.foreground': '#1f2328',
+            'menu.selectionBackground': '#f6f8fa',
+            'menu.selectionForeground': '#1f2328',
+            'menu.separatorBackground': '#d0d7de',
+            'list.hoverBackground': '#f6f8fa',
+            'list.activeSelectionBackground': '#f6f8fa',
+            'list.activeSelectionForeground': '#1f2328',
+            'list.inactiveSelectionBackground': '#ffffff',
 
-        'editorLink.activeForeground': '#1f2328',
-        'textLink.foreground': '#1f2328',
-        'textLink.activeForeground': '#1f2328',
+            'editorBracketMatch.background': `${lightAccent}40`,
+            'editorBracketMatch.border': lightAccent,
 
-        'foreground': '#1f2328',
-        'descriptionForeground': '#656d76',
-        'errorForeground': '#cf222e',
-    }
-});
+            'editorLink.activeForeground': lightAccent,
+            'textLink.foreground': lightAccent,
+            'textLink.activeForeground': lightAccent,
+
+            'foreground': '#1f2328',
+            'descriptionForeground': '#656d76',
+            'errorForeground': '#cf222e',
+        }
+    });
+}
+
+defineMonacoThemes(DEFAULT_ACCENT);
 
 marked.use(
     gfmHeadingId(),
@@ -1560,6 +1576,10 @@ async function applyTheme(theme, { persist = true } = {}) {
 
     document.documentElement.classList.toggle('light', resolved === 'light');
 
+    // 强调色跟随主题（blue 预设深浅色不同），先切类再应用
+    applyAccent(currentAccent);
+
+    defineMonacoThemes(currentAccent);
     monaco.editor.setTheme(
         resolved === 'dark' ? 'markdown-looker-dark' : 'markdown-looker-light'
     );
@@ -1582,6 +1602,7 @@ async function loadPersistedTheme() {
         try {
             const cfg = await invoke('load_config');
             const theme = normalizeTheme(cfg && cfg.theme);
+            currentAccent = normalizeAccentHex(cfg && cfg.accent_color);
             try {
                 localStorage.setItem(THEME_STORAGE_KEY, theme);
             } catch (e) { /* noop */ }
@@ -1595,6 +1616,8 @@ async function loadPersistedTheme() {
 
 async function initTheme() {
     const persisted = await loadPersistedTheme();
+    defineMonacoThemes(currentAccent);
+    applyAccent(currentAccent);
     if (persisted !== currentTheme) {
         await applyTheme(persisted, { persist: false });
     } else {
@@ -2020,6 +2043,17 @@ if (isTauri) {
         }
     });
 
+    listen('settings:accent-changed', (event) => {
+        const accent = event.payload && event.payload.accent;
+        if (!accent) return;
+        currentAccent = normalizeAccentHex(accent);
+        applyAccent(currentAccent);
+        defineMonacoThemes(currentAccent);
+        monaco.editor.setTheme(
+            resolveTheme(currentTheme) === 'dark' ? 'markdown-looker-dark' : 'markdown-looker-light'
+        );
+    });
+
     listen('settings:shortcuts-changed', (event) => {
         const next = event.payload && event.payload.shortcuts;
         if (next && typeof next === 'object') {
@@ -2143,7 +2177,10 @@ function buildExportHtml(bodyHtml, title, theme) {
         { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]
     ));
     const htmlClass = theme === 'light' ? ' class="light"' : '';
-    const css = `${styleCss}\n${katexCss}\n${EXPORT_OVERRIDE_CSS}`;
+    // 非默认强调色时覆盖导出文件里 CSS 的默认蓝色
+    const accentOverrideCss = currentAccent === DEFAULT_ACCENT ? '' :
+        `html, html.light {\n    --accent: ${getAccentColor(currentAccent, theme)};\n    --accent-rgb: ${hexToRgbTriplet(getAccentColor(currentAccent, theme))};\n}\n`;
+    const css = `${styleCss}\n${katexCss}\n${accentOverrideCss}\n${EXPORT_OVERRIDE_CSS}`;
 
     return `<!doctype html>
 <html lang="zh-CN"${htmlClass}>

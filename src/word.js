@@ -17,6 +17,7 @@ import {
     htmlToDocxBase64,
 } from './word-export.js';
 import { log, setLogLevel } from './core/logger.js';
+import { normalizeAccentHex, getAccentColor, applyAccent } from './core/accent.js';
 
 const tauri = window.__TAURI__;
 const invoke = tauri?.core?.invoke;
@@ -47,6 +48,9 @@ function showStatusError(msg) {
 }
 
 // ---------- 主题（对话框跟随全局配置；导出内容固定浅色，见 word-export.js） ----------
+// accentHex：配置里的强调色（#rrggbb），空串 = 默认蓝
+let accentHex = '';
+
 async function initTheme() {
     let theme = 'system';
     if (invoke) {
@@ -54,6 +58,7 @@ async function initTheme() {
             const cfg = await invoke('load_config');
             if (cfg && cfg.theme) theme = cfg.theme;
             if (cfg && cfg.log_level) setLogLevel(cfg.log_level);
+            accentHex = normalizeAccentHex(cfg && cfg.accent_color);
         } catch (e) {
             console.warn('[word-export] 读取主题失败:', e);
         }
@@ -61,6 +66,7 @@ async function initTheme() {
     const dark = theme === 'dark'
         || (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.classList.toggle('light', !dark);
+    applyAccent(accentHex);
 }
 
 // ---------- 表单读取与校验（与 PDF 导出窗口一致） ----------
@@ -192,7 +198,10 @@ async function runExport() {
 
         try {
             await document.fonts.ready;
-            await prepareWordClone(output, { contentWpx: boxes.contentWpx });
+            await prepareWordClone(output, {
+                contentWpx: boxes.contentWpx,
+                accentHex: getAccentColor(accentHex, 'light'),
+            });
             output.removeAttribute('id');
 
             const page = buildPageOptions(size, margins, landscape);
