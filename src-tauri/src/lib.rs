@@ -23,6 +23,9 @@ struct FileData {
 pub struct AppConfig {
     #[serde(default = "default_theme")]
     pub theme: String,
+    // 强调色：六位十六进制色值（#rrggbb）；空串 = 默认蓝（跟随主题深浅）
+    #[serde(default = "default_accent_color")]
+    pub accent_color: String,
     #[serde(default = "default_settings_window_ratio")]
     pub settings_window_ratio: f64,
 
@@ -68,6 +71,7 @@ pub struct AppConfig {
 }
 
 fn default_theme() -> String { "system".to_string() }
+fn default_accent_color() -> String { String::new() }
 fn default_settings_window_ratio() -> f64 { 0.8 }
 fn default_view_mode() -> String { "split".to_string() }
 fn default_insert_mode() -> String { "local".to_string() }
@@ -83,6 +87,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             theme: default_theme(),
+            accent_color: default_accent_color(),
             settings_window_ratio: default_settings_window_ratio(),
             view_mode: default_view_mode(),
             insert_image_mode: default_insert_mode(),

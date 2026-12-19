@@ -12,6 +12,7 @@ const VALID_THEMES = ['system', 'dark', 'light'];
 const systemDarkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
 import { initContextMenu } from './core/context-menu.js';
+import { DEFAULT_ACCENT, normalizeAccentHex, applyAccent } from './core/accent.js';
 initContextMenu();
 
 const tauri = window.__TAURI__;
@@ -30,6 +31,7 @@ const PANELS = [
 // ---------- 配置 ----------
 const config = {
     theme: 'system',
+    accent_color: DEFAULT_ACCENT,
     settings_window_ratio: 0.8,
     view_mode: 'split',
     picnexus_path: '',
@@ -38,6 +40,8 @@ const config = {
     log_max_count: 10,
     log_max_size_mb: 50,
 };
+
+let currentAccent = DEFAULT_ACCENT;
 
 async function loadConfigFromBackend() {
     if (!invoke) return;
@@ -81,6 +85,8 @@ async function applyLocalTheme(theme) {
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     }
     document.documentElement.classList.toggle('light', resolveTheme(next) === 'light');
+    // 强调色跟随主题（blue 预设深浅色不同），须在类切换后重应用
+    applyAccent(currentAccent);
 }
 
 // ---------- 面板挂载 ----------
@@ -127,6 +133,7 @@ async function activatePanel(panelId) {
             Object.assign(config, patch);
             await persistConfig();
         },
+        setCurrentAccent: (id) => { currentAccent = normalizeAccentHex(id); },
         applyLocalTheme,
         resolveTheme,
     };
@@ -162,6 +169,7 @@ function bindCloseButton() {
 // ---------- 启动 ----------
 async function init() {
     await loadConfigFromBackend();
+    currentAccent = normalizeAccentHex(config.accent_color);
     await applyLocalTheme(config.theme);
     renderNav();
     bindCloseButton();

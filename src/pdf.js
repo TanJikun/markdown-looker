@@ -14,6 +14,7 @@ import {
     computePageCount,
 } from './pdf/page-layout.js';
 import { log, setLogLevel } from './core/logger.js';
+import { normalizeAccentHex, getAccentColor, applyAccent, hexToRgbTriplet } from './core/accent.js';
 
 const tauri = window.__TAURI__;
 const invoke = tauri?.core?.invoke;
@@ -48,6 +49,9 @@ function showStatusError(msg) {
 }
 
 // ---------- 主题（对话框跟随全局配置；导出主题由单选决定，默认同全局） ----------
+// accentHex：配置里的强调色（#rrggbb），空串 = 默认蓝
+let accentHex = '';
+
 async function initTheme() {
     let theme = 'system';
     if (invoke) {
@@ -55,6 +59,7 @@ async function initTheme() {
             const cfg = await invoke('load_config');
             if (cfg && cfg.theme) theme = cfg.theme;
             if (cfg && cfg.log_level) setLogLevel(cfg.log_level);
+            accentHex = normalizeAccentHex(cfg && cfg.accent_color);
         } catch (e) {
             console.warn('[pdf-export] 读取主题失败:', e);
         }
@@ -62,6 +67,7 @@ async function initTheme() {
     const dark = theme === 'dark'
         || (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.classList.toggle('light', !dark);
+    applyAccent(accentHex);
 
     // 导出主题默认跟随当前软件主题
     const defaultRadio = document.querySelector(
@@ -144,6 +150,10 @@ async function mountCaptureHost(payload, contentWpx, contentHpx, theme) {
     viewport.className = 'pdf-capture-viewport' + (theme === 'light' ? ' theme-light' : '');
     viewport.style.width = `${contentWpx}px`;
     viewport.style.height = `${contentHpx}px`;
+    // 容器上的变量定义会盖过根元素继承，强调色需在此按导出主题写入
+    const accentColor = getAccentColor(accentHex, theme === 'light' ? 'light' : 'dark');
+    viewport.style.setProperty('--accent', accentColor);
+    viewport.style.setProperty('--accent-rgb', hexToRgbTriplet(accentColor));
 
     const output = document.createElement('div');
     output.id = 'output';

@@ -20,6 +20,7 @@ import JSZip from 'jszip';
 import { domToCanvas } from 'modern-screenshot';
 import { Math as WordMath, latexToMath } from 'docx/math';
 import { log } from './core/logger.js';
+import { hexToRgbTriplet } from './core/accent.js';
 
 // =========================================================
 // 1. 浅色主题固化
@@ -27,16 +28,19 @@ import { log } from './core/logger.js';
 
 // style.css 中 html.light 块的变量值。导出沙箱靠这些变量把 clone 内的
 // var() 全部解析为浅色，而不用碰 documentElement 的类（避免实时预览闪烁）。
-const LIGHT_VARS = [
-    '--bg:#ffffff', '--panel:#ffffff', '--border:#454C54', '--text:#1f2328',
-    '--muted:#656d76', '--accent:#1f2328', '--tab-bg:#ffffff',
-    '--tab-active-bg:#ffffff', '--hover-bg:#f6f8fa', '--scroll-track:#ffffff',
-    '--scroll-thumb:#d0d7de', '--table-header-bg:#ffffff',
-    '--table-odd-bg:transparent', '--table-even-bg:transparent',
-    '--code-bg:#f6f8fa', '--search-flash-bg:rgba(31, 35, 40, 0.2)',
-].join(';')
-    // #output 自身不设 color，正文色从 body（深色变量）继承而来，必须在此截断
-    + ';color:#1f2328';
+// --accent / --search-flash-bg 随设置里的强调色变化。
+function buildLightVars(accentHex) {
+    return [
+        '--bg:#ffffff', '--panel:#ffffff', '--border:#454C54', '--text:#1f2328',
+        '--muted:#656d76', `--accent:${accentHex}`, '--tab-bg:#ffffff',
+        '--tab-active-bg:#ffffff', '--hover-bg:#f6f8fa', '--scroll-track:#ffffff',
+        '--scroll-thumb:#d0d7de', '--table-header-bg:#ffffff',
+        '--table-odd-bg:transparent', '--table-even-bg:transparent',
+        '--code-bg:#f6f8fa', `--search-flash-bg:rgba(${hexToRgbTriplet(accentHex)}, 0.25)`,
+    ].join(';')
+        // #output 自身不设 color，正文色从 body（深色变量）继承而来，必须在此截断
+        + ';color:#1f2328';
+}
 
 // Word 的 HTML 引擎不认 CSS 变量与类规则，只对内联样式友好。
 // 把每个元素的计算样式固化为 inline style；全程同步执行，不产生中间渲染帧。
@@ -232,12 +236,13 @@ async function convertKatexForWord(root) {
  * inlineAssetImages 之后、序列化之前调用。
  * @param {object} [opts] opts.contentWpx：页面内容区宽度（px）。传入时按该
  *   宽度排版（覆盖 #output 的预览居中约束），超宽的 Mermaid 图等比缩至该宽度；
- *   不传则保持原样（兼容旧调用）。
+ *   不传则保持原样（兼容旧调用）。opts.accentHex：浅色主题下的强调色
+ *   （缺省为默认 GitHub 蓝浅色值）。
  */
 export async function prepareWordClone(clone, opts = {}) {
-    const { contentWpx } = opts;
+    const { contentWpx, accentHex = '#0969da' } = opts;
     const sandbox = document.createElement('div');
-    sandbox.style.cssText = `position:absolute;left:-10000px;top:0;${LIGHT_VARS}`
+    sandbox.style.cssText = `position:absolute;left:-10000px;top:0;${buildLightVars(accentHex)}`
         + (contentWpx ? `;width:${contentWpx}px` : '');
     document.body.appendChild(sandbox);
     sandbox.appendChild(clone);

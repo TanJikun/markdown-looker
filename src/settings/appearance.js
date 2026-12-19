@@ -1,9 +1,17 @@
 // =========================================================
-// 外观面板：主题三选一 + 渲染模式 + 设置窗口大小
+// 外观面板：主题三选一 + 强调色 + 渲染模式 + 设置窗口大小
 // =========================================================
 
 const MIN_RATIO_PERCENT = 40;
 const THUMB_WIDTH_PX = 16;
+
+import {
+    DEFAULT_ACCENT,
+    normalizeAccentHex,
+    isValidHexInput,
+    getAccentColor,
+    applyAccent,
+} from '../core/accent.js';
 
 const VIEW_MODES = [
     { value: 'split', label: '双栏', hint: '左侧编辑，右侧预览' },
@@ -20,6 +28,7 @@ export const meta = { id: 'appearance', title: '外观' };
 
 let ctx;
 let currentTheme = 'system';
+let currentAccent = DEFAULT_ACCENT;
 let currentViewMode = 'split';
 let currentRatio = 80;
 let pendingRecenter = null;
@@ -30,6 +39,7 @@ export async function mount(root, context) {
     ctx = context;
     const cfg = ctx.getConfig();
     currentTheme = ctx.VALID_THEMES.includes(cfg.theme) ? cfg.theme : 'system';
+    currentAccent = normalizeAccentHex(cfg.accent_color);
     currentViewMode = VIEW_MODES.some(m => m.value === cfg.view_mode) ? cfg.view_mode : 'split';
     currentRatio = typeof cfg.settings_window_ratio === 'number'
         ? Math.max(MIN_RATIO_PERCENT, Math.min(100, Math.round(cfg.settings_window_ratio * 100)))
@@ -45,6 +55,22 @@ export async function mount(root, context) {
                     <button type="button" class="theme-btn" data-theme="system">跟随系统</button>
                     <button type="button" class="theme-btn" data-theme="dark">深色</button>
                     <button type="button" class="theme-btn" data-theme="light">浅色</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="settings-field">
+            <div class="settings-field-label">
+                强调色
+                <span class="settings-hint">六位十六进制色值（# 可省略），留空恢复默认蓝</span>
+            </div>
+            <div class="settings-field-control">
+                <div class="accent-picker">
+                    <span class="accent-preview" id="accent-preview"
+                          style="--swatch: ${getAccentColor(currentAccent, ctx.resolveTheme(currentTheme))}"></span>
+                    <input type="text" id="accent-input" class="settings-text-input accent-input"
+                           value="${currentAccent}" placeholder="如 #58a6ff"
+                           spellcheck="false" maxlength="7">
                 </div>
             </div>
         </div>
@@ -82,6 +108,7 @@ export async function mount(root, context) {
 
     updateThemeUI();
     bindThemeButtons();
+    bindAccentInput();
     bindViewMode();
     bindRatio();
     await bindParentTracking();
@@ -111,6 +138,9 @@ async function setTheme(theme) {
     currentTheme = next;
     await ctx.applyLocalTheme(currentTheme);
     updateThemeUI();
+    // 主题切换后强调色深浅值可能不同，刷新应用与预览
+    applyAccent(currentAccent);
+    updateAccentPreview();
 
     try { localStorage.setItem(ctx.THEME_STORAGE_KEY, currentTheme); } catch (_) { /* noop */ }
 
@@ -128,6 +158,55 @@ async function setTheme(theme) {
 function bindThemeButtons() {
     document.querySelectorAll('.theme-btn').forEach(btn => {
         btn.addEventListener('click', () => setTheme(btn.dataset.theme));
+    });
+}
+
+// ---------- 强调色 ----------
+// 预览圆点显示当前生效色（随主题切换更新）；输入框失焦时规范化显示
+function updateAccentPreview() {
+    const preview = document.getElementById('accent-preview');
+    if (preview) {
+        preview.style.setProperty('--swatch', getAccentColor(currentAccent, ctx.resolveTheme(currentTheme)));
+    }
+    const input = document.getElementById('accent-input');
+    if (input && document.activeElement !== input) input.value = currentAccent;
+}
+
+async function setAccent(hex) {
+    const next = normalizeAccentHex(hex);
+    if (next === currentAccent) return;
+
+    currentAccent = next;
+    applyAccent(next);
+    updateAccentPreview();
+    ctx.setCurrentAccent?.(next);
+
+    await ctx.patchConfig({ accent_color: next });
+
+    if (ctx.emit) {
+        try {
+            await ctx.emit('settings:accent-changed', { accent: next });
+        } catch (e) {
+            console.warn('[appearance] emit accent-changed 失败:', e);
+        }
+    }
+}
+
+function bindAccentInput() {
+    const input = document.getElementById('accent-input');
+    if (!input) return;
+
+    input.addEventListener('input', () => {
+        const raw = input.value.trim();
+        // 立即生效：清空恢复默认蓝；合法 hex 即刻应用；非法中间态不应用
+        if (raw === '' || isValidHexInput(raw)) {
+            setAccent(raw);
+        }
+    });
+
+    input.addEventListener('blur', () => {
+        input.value = currentAccent;
+        updateAccentPreview();
     });
 }
 

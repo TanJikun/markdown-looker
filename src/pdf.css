@@ -9,7 +9,8 @@ html {
     --border: #3D444D;
     --text: #e6edf3;
     --muted: #8b949e;
-    --accent: #d0d7de;
+    --accent: #58a6ff;
+    --accent-rgb: 88, 166, 255;
     --hover-bg: #151B23;
     --scroll-track: #0D1117;
     --scroll-thumb: #484f58;
@@ -21,7 +22,8 @@ html.light {
     --border: #454C54;
     --text: #1f2328;
     --muted: #656d76;
-    --accent: #1f2328;
+    --accent: #0969da;
+    --accent-rgb: 9, 105, 218;
     --hover-bg: #f6f8fa;
     --scroll-track: #ffffff;
     --scroll-thumb: #d0d7de;
@@ -242,7 +244,8 @@ body {
     --border: #3D444D;
     --text: #e6edf3;
     --muted: #8b949e;
-    --accent: #d0d7de;
+    --accent: #58a6ff;
+    --accent-rgb: 88, 166, 255;
     --hover-bg: #151B23;
     --scroll-track: #0D1117;
     --scroll-thumb: #484f58;
@@ -250,7 +253,7 @@ body {
     --table-odd-bg: #0D1117;
     --table-even-bg: #151B23;
     --code-bg: #151B23;
-    --search-flash-bg: rgba(208, 215, 222, 0.35);
+    --search-flash-bg: rgba(var(--accent-rgb), 0.35);
 
     overflow: hidden;
     background: var(--bg);
@@ -268,7 +271,8 @@ body {
     --border: #454C54;
     --text: #1f2328;
     --muted: #656d76;
-    --accent: #1f2328;
+    --accent: #0969da;
+    --accent-rgb: 9, 105, 218;
     --hover-bg: #f6f8fa;
     --scroll-track: #ffffff;
     --scroll-thumb: #d0d7de;
@@ -276,7 +280,7 @@ body {
     --table-odd-bg: transparent;
     --table-even-bg: transparent;
     --code-bg: #f6f8fa;
-    --search-flash-bg: rgba(31, 35, 40, 0.2);
+    --search-flash-bg: rgba(var(--accent-rgb), 0.25);
 }
 
 /* 覆盖 #output 的预览居中样式：PDF 里宽度就是可用页宽 */
