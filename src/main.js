@@ -1112,7 +1112,7 @@ let tabs = [];
 let activeTabId = null;
 let tabCounter = 0;
 
-function createTab(name, content = "", path = null) {
+function createTab(name, content = "", path = null, index = null) {
     // 同一文件已打开时跳转到对应标签，不重复打开（Windows 路径不区分大小写）
     if (path) {
         const ci = navigator.userAgent.includes('Windows');
@@ -1126,9 +1126,15 @@ function createTab(name, content = "", path = null) {
     }
     tabCounter++;
     const id = "tab_" + Date.now() + "_" + tabCounter;
-    tabs.push({ id, name, content, path, isDirty: false });
+    const tab = { id, name, content, path, isDirty: false };
+    if (index === null || index >= tabs.length) {
+        tabs.push(tab);
+    } else {
+        tabs.splice(Math.max(0, index), 0, tab);
+    }
     switchTab(id);
     renderTabsUI();
+    return tab;
 }
 
 function switchTab(id) {
@@ -1217,7 +1223,8 @@ async function detachTabToWindow(tab, dropPos) {
         unlistenReady = listen('tab-detach-ready', async (e) => {
             if (e.payload !== label) return;
             try {
-                await emitTo(label, 'tab-detach-payload', payload);
+                // 必须定向 Window：裸 label 会让所有编辑器窗口的全局监听都收到并各自插入标签
+                await emitTo({ kind: 'Window', label }, 'tab-detach-payload', payload);
                 cleanup();
                 resolve(true);
             } catch (err) {
@@ -1237,6 +1244,191 @@ async function detachTabToWindow(tab, dropPos) {
             if (w) await w.close();
         } catch (_) { /* noop */ }
     }
+}
+
+// --- 标签页跨窗口拖动（拖到其他窗口的标签栏上直接移动过去） ---
+// HTML5 拖拽事件不跨 WebView 窗口：源窗口广播会话，其他编辑器窗口旁观轮询全局光标，
+// 判断光标是否落在自己窗口内/标签栏上并向源窗口报告；源窗口落下时按报告决定转移/取消/分离。
+const TAB_DRAG_POLL_MS = 60;
+let tabDragSession = null;   // 源窗口视角：{ id, hovers: Map<label, {state, ts}> }，state ∈ 'none' | 'window' | 'tabbar'
+let tabDragWatch = null;     // 旁观窗口视角：{ sessionId, sourceLabel, timer, state, lastLocalX }
+
+function currentWindowLabel() {
+    return window.__TAURI__.window.getCurrentWindow().label;
+}
+
+function startTabDragSession() {
+    const { emit } = window.__TAURI__.event;
+    const session = { id: 'tabdrag_' + Date.now(), hovers: new Map() };
+    tabDragSession = session;
+    emit('tab-drag-start', { sessionId: session.id, sourceLabel: currentWindowLabel() });
+}
+
+function endTabDragSession() {
+    if (!tabDragSession) return;
+    window.__TAURI__.event.emit('tab-drag-end', { sessionId: tabDragSession.id });
+    tabDragSession = null;
+}
+
+// 最近一次悬停在别的窗口标签栏上的报告（多个窗口重叠时取最新）
+function latestExternalTabBarHover() {
+    let best = null;
+    tabDragSession.hovers.forEach((h, label) => {
+        if (h.state === 'tabbar' && (!best || h.ts > best.ts)) best = { label, ts: h.ts };
+    });
+    return best;
+}
+
+function anyExternalWindowHover() {
+    let any = false;
+    tabDragSession.hovers.forEach((h) => { if (h.state !== 'none') any = true; });
+    return any;
+}
+
+// 把标签移动到另一个已打开的编辑器窗口：推送内容，对方插入后回执才移除原标签（失败保留）
+async function transferTabToWindow(tab, targetLabel) {
+    const { emitTo } = window.__TAURI__.event;
+    const sessionId = tabDragSession ? tabDragSession.id : '';
+    const payload = {
+        sessionId,
+        name: tab.name,
+        content: tab.id === activeTabId ? editor.getValue() : tab.content,
+        path: tab.path,
+        isDirty: tab.isDirty,
+    };
+    const ok = await new Promise((resolve) => {
+        let unlistenDone = null;
+        const cleanup = () => {
+            clearTimeout(timer);
+            if (unlistenDone) unlistenDone.then(fn => fn());
+        };
+        const timer = setTimeout(() => { cleanup(); resolve(false); }, 5000);
+        unlistenDone = listen('tab-transfer-done', (e) => {
+            if (e.payload !== sessionId) return;
+            cleanup();
+            resolve(true);
+        });
+        log.info('app', `推送标签「${payload.name}」到窗口 ${targetLabel} (session=${sessionId})`);
+        // target 用 kind:'Window' 与接收端的 getCurrentWindow().listen 匹配：
+        // 裸 label（AnyLabel）或全局 listen（Any）会让所有窗口都收到定向消息
+        emitTo({ kind: 'Window', label: targetLabel }, 'tab-transfer-payload', payload)
+            .catch((err) => { log.error('app', `推送标签到窗口 ${targetLabel} 失败: ${err}`); cleanup(); resolve(false); });
+    });
+    if (ok) {
+        log.info('app', `标签「${payload.name}」已移动到窗口 ${targetLabel}`);
+        removeTab(tab.id);
+    } else {
+        log.warn('app', `标签「${payload.name}」移动到窗口 ${targetLabel} 失败，保留原标签`);
+    }
+}
+
+// 旁观窗口：轮询全局光标，报告状态变化（none=不在我窗口 / window=窗口内 / tabbar=标签栏上）
+async function startExternalDragWatch(sessionId, sourceLabel) {
+    stopExternalDragWatch();
+    const { emitTo } = window.__TAURI__.event;
+    const cursorPos = window.__TAURI__.window.cursorPosition;
+    if (!cursorPos) return; // API 不可用时退化为原有行为（拖离弹新窗口）
+    const myLabel = currentWindowLabel();
+    const watch = { sessionId, sourceLabel, timer: null, state: 'none', lastLocalX: null };
+    tabDragWatch = watch;
+    // 拖拽期间本窗口几何不变（鼠标被拖拽占用），开场缓存一次即可
+    const win = window.__TAURI__.window.getCurrentWindow();
+    const [ip, isz, sf] = await Promise.all([
+        win.innerPosition(), win.innerSize(), win.scaleFactor(),
+    ]);
+    if (tabDragWatch !== watch) return; // 等待期间会话已被停止/替换
+    const bounds = { x: ip.x, y: ip.y, w: isz.width, h: isz.height, sf };
+    const report = async (state) => {
+        watch.state = state;
+        tabsContainer.classList.toggle('external-drag-over', state === 'tabbar');
+        if (state !== 'tabbar') tabsContainer.style.removeProperty('--drop-x');
+        try {
+            // 同上：kind:'Window' 与源窗口的 getCurrentWindow().listen 匹配，避免广播到无关窗口
+            await emitTo({ kind: 'Window', label: sourceLabel }, 'tab-drag-hover', { sessionId, label: myLabel, state });
+        } catch (_) { /* 源窗口可能已关闭，会话结束事件会兜底清理 */ }
+    };
+    const tick = async () => {
+        try {
+            const cur = await cursorPos();
+            const lx = (cur.x - bounds.x) / bounds.sf;
+            const ly = (cur.y - bounds.y) / bounds.sf;
+            const inside = lx >= 0 && ly >= 0
+                && lx <= bounds.w / bounds.sf && ly <= bounds.h / bounds.sf;
+            if (!inside) {
+                if (watch.state !== 'none') report('none');
+                return;
+            }
+            watch.lastLocalX = lx;
+            const rect = tabsContainer.getBoundingClientRect();
+            const overBar = lx >= rect.left - TAB_DETACH_THRESHOLD
+                && lx <= rect.right + TAB_DETACH_THRESHOLD
+                && ly >= rect.top - TAB_DETACH_THRESHOLD
+                && ly <= rect.bottom + TAB_DETACH_THRESHOLD;
+            const state = overBar ? 'tabbar' : 'window';
+            if (overBar) {
+                // 指示线用内容坐标（补上横向滚动），clamp 到实际内容宽度
+                const x = Math.min(Math.max(lx - rect.left + tabsContainer.scrollLeft, 0), tabsContainer.scrollWidth);
+                tabsContainer.style.setProperty('--drop-x', `${Math.round(x)}px`);
+            }
+            if (state !== watch.state) report(state);
+        } catch (_) { /* 单次轮询失败忽略 */ }
+    };
+    watch.timer = setInterval(tick, TAB_DRAG_POLL_MS);
+    tick();
+    // 兜底：源窗口的结束事件丢失时自动停止，避免常驻轮询
+    setTimeout(() => { if (tabDragWatch === watch) stopExternalDragWatch(); }, 300000);
+}
+
+function stopExternalDragWatch() {
+    if (!tabDragWatch) return;
+    clearInterval(tabDragWatch.timer);
+    tabsContainer.classList.remove('external-drag-over');
+    tabsContainer.style.removeProperty('--drop-x');
+    tabDragWatch = null;
+}
+
+// 接收其他窗口移过来的标签：按送达时的光标 X 插入到对应位置
+let acceptedTransferSession = null;
+function acceptIncomingTab(payload) {
+    const { emit } = window.__TAURI__.event;
+    if (payload.sessionId && payload.sessionId === acceptedTransferSession) return; // 双投守卫
+    acceptedTransferSession = payload.sessionId;
+    const watch = tabDragWatch; // 先取光标位置再停轮询
+    stopExternalDragWatch();
+    let index = null;
+    if (watch && watch.lastLocalX !== null) {
+        const els = [...tabsContainer.querySelectorAll('.tab')];
+        for (let i = 0; i < els.length; i++) {
+            const r = els[i].getBoundingClientRect();
+            if (watch.lastLocalX < r.left + r.width / 2) { index = i; break; }
+        }
+    }
+    log.info('file', `接收来自其他窗口的标签(${currentWindowLabel()}, session=${payload.sessionId}): ${payload.path || payload.name || '未命名.md'}`);
+    const newTab = createTab(payload.name || '未命名.md', payload.content || '', payload.path || null, index);
+    if (newTab && payload.isDirty) {
+        newTab.isDirty = true;
+        renderTabsUI();
+    }
+    emit('tab-transfer-done', payload.sessionId);
+}
+
+// 跨窗口拖拽事件：主窗口与分离窗口（共用 main.js）都注册。
+// 广播事件（emit）只有全局 listen（Any 级）能收到，Window 级监听收不到广播；
+// 定向事件（emitTo Window）必须用 getCurrentWindow().listen，Any 级会收到发往其他窗口的消息
+if (isTauri) {
+    listen('tab-drag-start', (e) => {
+        const { sessionId, sourceLabel } = e.payload || {};
+        if (!sessionId || sourceLabel === currentWindowLabel()) return;
+        startExternalDragWatch(sessionId, sourceLabel);
+    });
+    listen('tab-drag-end', () => stopExternalDragWatch());
+    const cw = window.__TAURI__.window.getCurrentWindow();
+    cw.listen('tab-drag-hover', (e) => {
+        const { sessionId, label, state } = e.payload || {};
+        if (!tabDragSession || sessionId !== tabDragSession.id) return;
+        tabDragSession.hovers.set(label, { state, ts: Date.now() });
+    });
+    cw.listen('tab-transfer-payload', (e) => acceptIncomingTab(e.payload || {}));
 }
 
 function renderTabsUI() {
@@ -1268,19 +1460,51 @@ function renderTabsUI() {
         el.onclick = () => switchTab(tab.id);
 
         // 拖动排序：拖动过程中只移动 DOM 占位，落下后按 DOM 顺序同步 tabs 数组；
-        // 拖离标签栏（超出容差）时分离为独立窗口
+        // 拖离标签栏（超出容差）时分离为独立窗口，或移动到其他已打开的编辑器窗口
         el.addEventListener('dragstart', (e) => {
             e.dataTransfer.setData('text/plain', tab.id);
             e.dataTransfer.effectAllowed = 'move';
             el.classList.add('dragging');
             tabDragLastPos = null;
+            if (isTauri) startTabDragSession();
         });
-        el.addEventListener('dragend', (e) => {
-            el.classList.remove('dragging');
-            // dragend 在落点取消时坐标不可靠，用 dragover 持续记录的最后位置
-            const pos = tabDragLastPos || { x: e.clientX, y: e.clientY };
+        el.addEventListener('dragend', async (e) => {
+            el.classList.remove('dragging', 'detaching');
+            // dragover 在快速拖动时可能停在起点附近，dragend 坐标在落点取消时也不可靠：
+            // 直接查询全局光标位置换算成本窗口客户坐标，查询失败再退回旧方案
+            let pos = tabDragLastPos;
             tabDragLastPos = null;
-            if (isTabDragOutsideTabBar(pos)) {
+            if (isTauri) {
+                try {
+                    const win = window.__TAURI__.window.getCurrentWindow();
+                    const cursorPos = window.__TAURI__.window.cursorPosition;
+                    const [cur, ip, sf] = await Promise.all([cursorPos(), win.innerPosition(), win.scaleFactor()]);
+                    pos = { x: (cur.x - ip.x) / sf, y: (cur.y - ip.y) / sf };
+                } catch (_) { /* 退回 dragover/dragend 坐标 */ }
+            }
+            if (!pos) pos = { x: e.clientX, y: e.clientY };
+            if (tabDragSession) {
+                let handled = false;
+                if (isTabDragOutsideTabBar(pos)) {
+                    // 等一拍让旁观窗口的悬停报告到达（轮询 60ms/拍）
+                    await new Promise(r => setTimeout(r, 150));
+                    const hot = latestExternalTabBarHover();
+                    if (hot) {
+                        await transferTabToWindow(tab, hot.label);
+                        handled = true;
+                    } else if (anyExternalWindowHover()) {
+                        // 落在其他窗口的内容区：取消，保留标签
+                        handled = true;
+                    } else if (tabs.length > 1) {
+                        await detachTabToWindow(tab, pos);
+                        handled = true;
+                    }
+                    // 桌面空白处 + 唯一标签：不分离（它本身就是窗口），按普通取消处理
+                }
+                endTabDragSession();
+                if (handled) return;
+                // 落回本窗口标签栏（或未处理），继续走下面的排序逻辑
+            } else if (isTabDragOutsideTabBar(pos)) {
                 if (tabs.length > 1) {
                     detachTabToWindow(tab, pos);
                     return;
@@ -1300,9 +1524,9 @@ function renderTabsUI() {
             if (!dragging || dragging === el) return;
             const rect = el.getBoundingClientRect();
             const before = (e.clientX - rect.left) < rect.width / 2;
-            if (before && dragging.previousElementSibling !== el) {
+            if (before && dragging.nextElementSibling !== el) {
                 tabsContainer.insertBefore(dragging, el);
-            } else if (!before && dragging.nextElementSibling !== el) {
+            } else if (!before && dragging.previousElementSibling !== el) {
                 tabsContainer.insertBefore(dragging, el.nextElementSibling);
             }
         });
@@ -1989,7 +2213,8 @@ async function initDetachedWindow() {
             createTab('未命名.md', '');
         }
     }, 8000);
-    await listen('tab-detach-payload', async (e) => {
+    // Window 级监听：只收发给自己窗口的定向消息（全局 Any 监听会收到发往其他分离窗口的 payload）
+    await getCurrentWindow().listen('tab-detach-payload', async (e) => {
         if (received) return;
         received = true;
         clearTimeout(timer);
