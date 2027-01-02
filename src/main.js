@@ -355,6 +355,8 @@ const editor = monaco.editor.create(document.getElementById('editor-container'),
     theme: initialResolvedTheme === 'dark' ? 'markdown-looker-dark' : 'markdown-looker-light',
     minimap: { enabled: false },
     contextmenu: false, // 右键由自定义中文菜单接管（initContextMenu）
+    // markdown 正文天然含中文标点/全角字符，关闭 Unicode 可疑字符高亮
+    unicodeHighlight: { ambiguousCharacters: false, nonBasicASCII: false },
     scrollBeyondLastLine: false,
     automaticLayout: true,
     scrollbar: {
