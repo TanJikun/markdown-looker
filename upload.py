@@ -100,6 +100,17 @@ def run(cmd):
         return 127
 
 
+def _run_capture(cmd):
+    """捕获子进程输出，统一按 UTF-8 解码，避免 Windows 默认 GBK 报错。"""
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+
 def _norm_url(u):
     u = u.strip()
     if u.endswith(".git"):
@@ -111,8 +122,7 @@ def _norm_url(u):
 
 
 def ensure_origin():
-    r = subprocess.run(["git", "remote", "get-url", REMOTE],
-                       capture_output=True, text=True)
+    r = _run_capture(["git", "remote", "get-url", REMOTE])
     if r.returncode != 0:
         subprocess.run(["git", "remote", "add", REMOTE, PUSH_URL], check=True)
         sys.stdout.write(f"\x1b[33m已添加 remote {REMOTE} -> {PUSH_URL}\x1b[0m\n")
@@ -129,20 +139,18 @@ def check_gh():
         raise RuntimeError(
             "未找到 gh 命令，请先安装 GitHub CLI（https://cli.github.com/）并执行 gh auth login"
         )
-    r = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True)
+    r = _run_capture(["gh", "auth", "status"])
     if r.returncode != 0:
         raise RuntimeError("gh 未登录或认证失效，请先执行 gh auth login")
 
 
 def get_current_branch():
-    r = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"],
-                       capture_output=True, text=True)
+    r = _run_capture(["git", "rev-parse", "--abbrev-ref", "HEAD"])
     return r.stdout.strip()
 
 
 def has_changes():
-    r = subprocess.run(["git", "status", "--porcelain"],
-                       capture_output=True, text=True)
+    r = _run_capture(["git", "status", "--porcelain"])
     return bool(r.stdout.strip())
 
 
@@ -274,9 +282,7 @@ def run_flow():
         tag = ""
 
     if tag:
-        exist = subprocess.run(
-            ["git", "tag", "-l", tag], capture_output=True, text=True
-        ).stdout.strip()
+        exist = _run_capture(["git", "tag", "-l", tag]).stdout.strip()
         if exist:
             sys.stdout.write(f"\x1b[33m标签 {tag} 已存在，跳过\x1b[0m\n")
         elif run(["git", "tag", tag]) == 0:
